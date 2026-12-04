@@ -78,6 +78,12 @@ Full details, licence texts and credits: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NO
 
 DeepParallax is an independent project and is not affiliated with FxFactory, omotion or Apple.
 
+## Mac and iPad app
+
+The folder [`swift-app`](swift-app) holds a Swift version for Mac and iPad, made with Xcode. It shows the
+same app, but Apple's own video encoder makes the videos and files save straight to Downloads.
+See [swift-app/README.md](swift-app/README.md) for how to build it (no paid developer account needed).
+
 ## Files in this repository
 
 | File | What it is |

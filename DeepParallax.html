@@ -699,7 +699,7 @@ details.help summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
     if (window.__dpReady && (!e.filename || e.message === 'Script error.')) return;
     show((e.message || 'Error') + (e.filename ? ' (' + e.filename.split('/').pop() + ', line ' + e.lineno + ')' : '') + (e.error && e.error.stack ? '\n' + e.error.stack.split('\n').slice(0, 3).join('\n') : ''));
   });
-  window.addEventListener('unhandledrejection', function (e) { show('Unhandled problem: ' + (e.reason && e.reason.message || e.reason) + '\n' + (e.reason && e.reason.stack || '').split('\n').slice(0, 3).join('\n')); });
+  window.addEventListener('unhandledrejection', function (e) { if (window.__dpGpuGuard && window.__dpGpuGuard(e)) return; show('Unhandled problem: ' + (e.reason && e.reason.message || e.reason) + '\n' + (e.reason && e.reason.stack || '').split('\n').slice(0, 3).join('\n')); });
   window.__showErr = show;
   setTimeout(function () { if (!window.__dpReady) show('The app did not finish starting up.'); }, 4000);
 })();
@@ -2634,7 +2634,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 (async function () {
 'use strict';
 try {
-const APP_VERSION = '1.9.6';
+const APP_VERSION = '2.0.2';
 const DIAG = [];
 function diag(m) { DIAG.push(new Date().toISOString().slice(11, 19) + '  ' + m); if (DIAG.length > 400) DIAG.shift(); console.log('[DeepParallax] ' + m); }
 const UA = navigator.userAgent;
@@ -3554,6 +3554,9 @@ async function loadAI(onProgress) {
   const id = S.model === 'base' ? 'onnx-community/depth-anything-v2-base' : 'onnx-community/depth-anything-v2-small';
   let gpuOK = false;
   if (S.engine !== 'cpu' && navigator.gpu) { try { gpuOK = !!(await navigator.gpu.requestAdapter()); } catch (e) {} }
+  // iPhones and iPads (and any device where it has failed before) create depth maps on the main processor:
+  // their graphics chips can fail part-way through, which used to stop the depth map with an error
+  if (S.engine === 'auto' && (IS_IOS || gpuDepthBroken())) gpuOK = false;
   const devices = S.engine === 'cpu' ? ['wasm'] : (gpuOK ? (S.engine === 'gpu' ? ['webgpu'] : ['webgpu', 'wasm']) : ['wasm']);
   let lastErr;
   for (const device of devices) {
@@ -3593,6 +3596,25 @@ function makeInput(shortSide) {
   const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) data[c * n + i] = (d[i * 4 + c] / 255 - mean[c]) / std[c];
   return { data, w, h };
+}
+function gpuDepthBroken() { try { return localStorage.getItem('dpNoGpuDepth') === '1'; } catch (e) { return false; } }
+let depthGpuFail = null;   // while the graphics chip is creating a depth map: stops it if the chip fails
+window.__dpGpuGuard = e => {
+  // a graphics chip failure the depth map tools didn't report themselves ("map async was not successful")
+  const msg = String(e && e.reason && (e.reason.message || e.reason) || '');
+  if (!depthGpuFail || !/map ?async|gpu|webgpu|device was lost|buffer/i.test(msg)) return false;
+  e.preventDefault();
+  try { localStorage.setItem('dpNoGpuDepth', '1'); } catch (er) {}
+  diag('Graphics chip failed while creating a depth map: ' + msg);
+  const f = depthGpuFail; depthGpuFail = null; f(new Error(msg));
+  return true;
+};
+function runModelGuarded(model, device, inp) {
+  if (device !== 'webgpu') return runModel(model, device, inp);
+  return new Promise((res, rej) => {
+    depthGpuFail = rej;
+    runModel(model, device, inp).then(res, rej).finally(() => { depthGpuFail = null; });
+  });
 }
 async function runModel(model, device, inp) {
   if (device === 'ort') {
@@ -3660,9 +3682,10 @@ async function generateDepth(opts = {}) {
     busy.progress(null, 'Creating the depth map…'); await nextFrame();
     const inp = makeInput(+S.detail);
     let pd;
-    try { pd = await runModel(model, device, inp); }
+    try { pd = await runModelGuarded(model, device, inp); }
     catch (e) {
       if (device === 'webgpu' && S.engine === 'auto') {
+        try { localStorage.setItem('dpNoGpuDepth', '1'); } catch (er) {}   // go straight to the main processor next time
         diag('AI on WebGPU failed (' + e.message + '); retrying on the main processor');
         busy.progress(null, 'The graphics chip had trouble — trying the main processor…');
         aiModel = null; aiKey = ''; S.engine = 'cpu';
@@ -4778,8 +4801,70 @@ function updateSizeInfo() {
   renderResSeg();
   $('#sizeInfo').textContent = `${W} × ${H} pixels · about ${(br / 1e6).toFixed(0)} megabits per second · roughly ${mb < 10 ? mb.toFixed(1) : mb.toFixed(0)} MB for ${dur.toFixed(1)} s.`;
 }
+/* ---------- the Swift app ----------
+   Inside the DeepParallax Mac/iPad app, Apple's own video encoder writes the videos (with AAC sound)
+   and the app saves files: to Downloads on a Mac, through the Share sheet on an iPad. Frames travel
+   to the app through a private "dpx:" address, or (if that is not available) as JPEG pictures
+   through a message channel. Everywhere else, nothing here is used. */
+const NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dpx);
+const native = { ok: false, mode: '', platform: '', version: '' };
+function b64FromBytes(u8) {
+  let s = ''; const C = 0x8000;
+  for (let i = 0; i < u8.length; i += C) s += String.fromCharCode.apply(null, u8.subarray(i, i + C));
+  return btoa(s);
+}
+async function nativeCall(cmd, body, params = {}) {
+  // body: Uint8Array or null. Returns the app's JSON answer.
+  // encodeURIComponent writes spaces as %20 (URLSearchParams would write "+", which Swift keeps as a plus sign)
+  const q = Object.entries(params).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
+  if (native.mode !== 'msg') {
+    const r = await fetch(`dpx://bridge/${cmd}${q ? '?' + q : ''}`, { method: 'POST', body: body || new Uint8Array(0) });
+    const t = await r.text();
+    if (!r.ok) throw new Error(t || `The app could not do “${cmd}”.`);
+    return t ? JSON.parse(t) : {};
+  }
+  const res = await window.webkit.messageHandlers.dpx.postMessage({ cmd, params, b64: body ? b64FromBytes(body) : '' });
+  const o = typeof res === 'string' ? JSON.parse(res || '{}') : (res || {});
+  if (o.error) throw new Error(o.error);
+  return o;
+}
+async function nativeProbe() {
+  if (!NATIVE) return;
+  const test = new Uint8Array(300000); for (let i = 0; i < test.length; i++) test[i] = (i * 7) & 255;
+  let sum = 0; for (const v of test) sum = (sum + v) % 1000003;
+  for (const mode of ['fetch', 'msg']) {
+    native.mode = mode;
+    try {
+      const r = await nativeCall('ping', test);
+      if (r.bytes === test.length && r.sum === sum) { native.ok = true; native.platform = r.platform; native.version = r.version; break; }
+      diag(`Swift app bridge (${mode}): data arrived wrong (${r.bytes} bytes)`);
+    } catch (e) { diag(`Swift app bridge (${mode}) not available: ${e.message}`); }
+  }
+  if (!native.ok) native.mode = '';
+  diag(native.ok ? `Running in the DeepParallax app ${native.version} (${native.platform}), bridge: ${native.mode}` : 'Running in the DeepParallax app, but its bridge failed; using the browser encoder');
+}
+const nativeReady = nativeProbe();
+function nativeSaved(r) { return { native: true, name: r.name, size: r.size, path: r.path || '', where: r.where || '' }; }
+async function nativeSave(blob, name) {
+  const r = await nativeCall('save', new Uint8Array(await blob.arrayBuffer()), { name });
+  return nativeSaved(r);
+}
+async function nativeFrame(sess, out, W, H, n) {
+  const c = out.getContext('2d');
+  if (native.mode === 'fetch') {
+    const d = c.getImageData(0, 0, W, H).data;
+    await nativeCall('frame', new Uint8Array(d.buffer, d.byteOffset, d.byteLength), { id: sess.id, n, fmt: 'rgba' });
+  } else {
+    const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.95));
+    await nativeCall('frame', new Uint8Array(await blob.arrayBuffer()), { id: sess.id, n, fmt: 'jpeg' });
+  }
+}
+function savedHere() { return native.ok && native.platform === 'ios' ? 'ready to save' : 'saved to Downloads'; }
+
 let pending = [];   // finished files waiting for the person to tap Save or Download (iPhone/iPad)
 function download(blob, name) {
+  if (blob && blob.native) return;   // the app has saved it already
+  if (native.ok) { nativeSave(blob, name).then(r => diag('Saved by the app: ' + r.name), e => toast('The app could not save ' + name + ': ' + e.message, 6000)); return; }
   // iOS only lets a page save files straight after a tap, so finished files wait for a button there
   if (IS_IOS) { pending.push({ blob, name }); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
@@ -4787,6 +4872,7 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 function offerPending(title) {
+  if (native.ok) { if (native.platform === 'ios') nativeCall('share').catch(e => toast(e.message)); return; }
   if (!IS_IOS || !pending.length) return;
   const files = pending; pending = [];
   const asFiles = files.map(f => new File([f.blob], f.name, { type: f.blob.type || 'application/octet-stream' }));
@@ -4833,7 +4919,15 @@ async function chooseEncoder(W, H, fps) {
 const muxNames = { avc: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' };
 /* Export is split into three parts so a batch can reuse them:
    start an encoder → draw and encode the current clip → finish the file. */
-async function startEncoder(W, H, fps, withAudio) {
+async function startEncoder(W, H, fps, withAudio, name, opts = {}) {
+  await nativeReady;
+  if (native.ok && !opts.preview) {
+    // Apple's own encoder, in the DeepParallax app
+    const audio = !!(withAudio && sound);
+    const r = await nativeCall('begin', null, { w: W, h: H, fps, bitrate: bitrateFor(W, H, fps), codec: S.codec === 'hevc' ? 'hevc' : 'avc', audio: audio ? 1 : 0, name: name || `${dateStamp()} ${APP_NAME}-Video-${W}x${H}.mp4` });
+    diag(`Encoder: the app's ${S.codec === 'hevc' ? 'HEVC' : 'H.264'} encoder, ${W}x${H} ${fps} fps${audio ? ' with AAC sound' : ''}`);
+    return { native: true, id: r.id, W, H, fps, mux: S.codec === 'hevc' ? 'hevc' : 'avc', frame: 0, outputs: 0, maxQueue: 0, err: null, withAudio: audio, encoder: { state: 'native', close() { nativeCall('cancel', null, { id: r.id }).catch(() => {}); }, encodeQueueSize: 0 } };
+  }
   const { Muxer, ArrayBufferTarget } = window.Mp4Muxer;
   const { cfg, mux } = await chooseEncoder(W, H, fps);
   const ac = withAudio && sound ? await chooseAudio() : null;
@@ -4864,6 +4958,12 @@ async function startEncoder(W, H, fps, withAudio) {
 }
 async function finishEncoder(sess) {
   busy.progress(null, 'Finishing the file…'); await sleep(0);
+  if (sess.native) {
+    const r = await nativeCall('finish', null, { id: sess.id });
+    sess.encoder.state = 'closed';
+    diag(`The app finished the video: ${r.name}, ${(r.size / 1048576).toFixed(1)} MB, ${r.where}`);
+    return nativeSaved(r);
+  }
   await new Promise((res, rej) => {
     const tm = setTimeout(() => rej(new Error('The browser\'s video encoder did not finish. Try 1080p, or the other video format in the Export tab.')), 120000);
     sess.encoder.flush().then(() => { clearTimeout(tm); res(); }, e => { clearTimeout(tm); rej(e); });
@@ -4877,6 +4977,12 @@ async function finishEncoder(sess) {
   return new Blob([sess.target.buffer], { type: 'video/mp4' });
 }
 function showResult(blob, name, extra) {
+  if (blob && blob.native) {
+    const mac = native.platform !== 'ios';
+    $('#result').innerHTML = `<div class="note"><b>${mac ? 'Saved to your Downloads folder' : 'Video ready'}</b><div class="fname">${escapeHtml(blob.name)}</div>${(blob.size / 1048576).toFixed(1)} MB${extra ? ' · ' + extra : ''}<div class="grid2" style="margin-top:8px">${mac ? `<button class="btn" data-nat="reveal">Show in Finder</button><button class="btn" data-nat="open">Open</button>` : `<button class="btn primary" data-nat="share">Save to Photos / Share…</button>`}</div></div>`;
+    $$('#result [data-nat], #bResult [data-nat]').forEach(b => b.onclick = () => nativeCall(b.dataset.nat, null, { path: blob.path }).catch(e => toast(e.message)));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   $('#result').innerHTML = `<div class="note"><b>${IS_IOS ? 'Video ready' : 'Saved to your Downloads folder'}</b><div class="fname">${escapeHtml(name)}</div>${(blob.size / 1048576).toFixed(1)} MB${extra ? ' · ' + extra : ''}<video src="${url}" controls playsinline loop></video></div>`;
 }
@@ -5742,6 +5848,15 @@ async function chooseAudio() {
   return audioCodecCache;
 }
 async function addAudioTrack(sess, dur) {
+  if (sess.native) {
+    if (!sess.withAudio) return;
+    busy.progress(null, 'Mixing the soundtrack…'); await sleep(0);
+    const ab = await renderSoundtrack(dur), n = ab.length, L = ab.getChannelData(0), R = ab.numberOfChannels > 1 ? ab.getChannelData(1) : L;
+    const pcm = new Float32Array(n * 2); for (let i = 0; i < n; i++) { pcm[2 * i] = L[i]; pcm[2 * i + 1] = R[i]; }
+    await nativeCall('audio', new Uint8Array(pcm.buffer), { id: sess.id, rate: ab.sampleRate, ch: 2 });
+    diag(`Soundtrack: ${dur.toFixed(2)} s sent to the app`);
+    return;
+  }
   if (!sess.aEnc) return;
   busy.progress(null, 'Mixing the soundtrack…'); await sleep(0);
   const ab = await renderSoundtrack(dur), sr = ab.sampleRate, n = ab.length, C = 1024;
@@ -5776,6 +5891,7 @@ function stopListen() { if (listening) { try { listening.stop(); } catch (e) {} 
 const slotOwner = [null, null];
 let seqState = null;
 async function seqBegin(W, H) {
+  if (seqState) throw new Error('busy');   // something else is already drawing a video or a preview
   if (editingId) confirmEdit();
   pause();
   saveCurrentItem();
@@ -5792,6 +5908,7 @@ async function seqBegin(W, H) {
 }
 async function seqEnd() {
   const st = seqState; seqState = null;
+  if (!st) return;
   seqRunning = false;
   slotsRelease();
   slotUseForLoading(0);
@@ -5910,6 +6027,7 @@ async function makeMissingDepths(items) {
 }
 async function playAll() {
   if (PA.on) { PA.stop = true; return; }
+  if (busyNow()) return;
   if (CPU) return toast('Live playback needs the graphics chip, which this browser has switched off. Use “Quick preview” at the bottom of this tab instead: it makes a small video and plays it.', 7000);
   const items = batch.items.filter(i => i.on);
   if (!items.length) return toast('Add some slides first.');
@@ -6012,6 +6130,18 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
     W, H, fps, ropts, t0: extra.t0 || 0, t1: extra.t1 == null ? null : extra.t1, fades: !!extra.fades,
     onFrame: async (out, f, N) => {
       if (ctx2d && (f % 8 === 0 || f === N - 1)) ctx2d.drawImage(out, 0, 0, canvas.width, canvas.height); // show progress in the preview
+      if (sess.native) {
+        await nativeFrame(sess, out, W, H, sess.frame); sess.frame++; sess.outputs++;
+        const now = performance.now();
+        if (now - lastUi > 120 || f === N - 1) {
+          lastUi = now;
+          const el = (now - t0) / 1000, rate = (f + 1) / el, left = (N - f - 1) / rate;
+          if (onFrac) onFrac((f + 1) / N);
+          busy.progress(onFrac ? null : (f + 1) / N, `${label ? label + ' · ' : ''}Frame ${f + 1} of ${N} · about ${left < 60 ? Math.ceil(left) + ' s' : Math.ceil(left / 60) + ' min'} left`);
+          await sleep(0);
+        }
+        return;
+      }
       const vf = makeFrame(out, W, H, Math.round(sess.frame * 1e6 / fps), Math.round(1e6 / fps));
       sess.encoder.encode(vf, { keyFrame: sess.frame % (fps * 2) === 0 }); vf.close(); sess.frame++;
       sess.maxQueue = Math.max(sess.maxQueue, sess.encoder.encodeQueueSize);
@@ -6030,7 +6160,7 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
   });
 }
 function iosSizeCheck(W, H) {
-  if (IS_IOS && W * H > 1920 * 1088) toast('Tip: on iPhone and iPad, 1080p is much more reliable than larger sizes.', 6000);
+  if (IS_IOS && !native.ok && W * H > 1920 * 1088) toast('Tip: on iPhone and iPad, 1080p is much more reliable than larger sizes.', 6000);
 }
 function friendlyError(e) {
   const m = String(e && e.message || e);
@@ -6039,7 +6169,13 @@ function friendlyError(e) {
 }
 
 /* ---------- export: the open photo, a slideshow, or one video per slide ---------- */
+function busyNow() {
+  // one video, preview or Play all at a time
+  if (seqState || exporting) { toast('Please wait: a video is still being made. (Cancel it first to start another.)', 4000); return true; }
+  return false;
+}
 async function exportVideo() {
+  if (busyNow()) return;
   if (!photo && !previewCard) return toast('Open a photo first.');
   const { W, H } = outDims(), fps = +S.fps, name = videoName();
   pending = [];
@@ -6051,7 +6187,7 @@ async function exportVideo() {
     // just the slide that is open: the photo as it is now (or the title card), no transitions
     const tl = buildTimeline(previewCard ? [{ kind: 'card', card: previewCard }] : [{ kind: 'photo', item: null }], { noTransitions: true });
     if (!previewCard) { const e = tl.E[0]; e.text = curText(); e.dur = tl.total = totalDuration(); }
-    sess = await startEncoder(W, H, fps, true); sessMuxLast = sess.mux;
+    sess = await startEncoder(W, H, fps, true, name); sessMuxLast = sess.mux;
     await addAudioTrack(sess, Math.max(1, Math.round(tl.total * fps)) / fps);
     if (S.codec === 'avc' && sess.mux !== 'avc' || S.codec === 'hevc' && sess.mux !== 'hevc') toast(`${muxNames[S.codec === 'hevc' ? 'hevc' : 'avc']} isn't available at this size here, so ${muxNames[sess.mux]} is being used.`, 5000);
     const t0 = performance.now();
@@ -6060,7 +6196,7 @@ async function exportVideo() {
     const blob = await finishEncoder(sess); sess = null;
     download(blob, name);
     showResult(blob, name, `${muxNames[sessMuxLast]} · ${((performance.now() - t0) / 1000).toFixed(0)} s to render`);
-    if (IS_IOS) offerPending('Your video is ready'); else toast('Video saved to Downloads.');
+    if (IS_IOS || native.platform === 'ios') offerPending('Your video is ready'); else toast('Video saved to Downloads.');
   } catch (e) {
     if (String(e && e.message) === 'cancelled') toast('Export cancelled.');
     else { diag('Export failed: ' + (e && e.message || e)); console.error(e); toast(friendlyError(e).slice(0, 220), 7000); }
@@ -6071,6 +6207,7 @@ async function exportVideo() {
 }
 let sessMuxLast = 'avc';
 async function exportBatch(opts = {}) {
+  if (busyNow()) return;
   if (!batch.items.length && photo && src) { await addCurrentToBatch(true); renderBatch(); toast('Your open photo has been added to the slideshow.'); }
   const items = batch.items.filter(i => i.on);
   if (!items.length) return toast(batch.items.length ? 'Every slide is hidden. Tap an eye icon to include one.' : 'Add some photos first: tap “Add photos…” at the top of this tab.', 5000);
@@ -6085,7 +6222,8 @@ async function exportBatch(opts = {}) {
   const keepQ = S.vquality; if (preview) S.vquality = 'standard';
   let sess = null, done = 0;
   const t0 = performance.now(), saved = [], zipFiles = [];
-  const useZip = S.bZip && !IS_IOS;
+  await nativeReady;
+  const useZip = S.bZip && !IS_IOS && !native.ok;   // the app saves each video straight into Downloads, so no ZIP is needed
   await seqBegin(W, H);
   try {
     const ropts = preview ? { steps: 40, samples: 32, cpuSteps: 20 } : undefined;
@@ -6096,12 +6234,13 @@ async function exportBatch(opts = {}) {
       }
       const tl = buildTimeline(list);
       if (opts.only && tl.E.length > 1) { const a = tl.E[0], b = tl.E[1], ts = a.tr.type === 'morph' ? a.start + a.dur : b.start; range = { t0: Math.max(0, ts - 1), t1: ts + a.tr.dur + 1 }; }
-      sess = await startEncoder(W, H, fps, !opts.only); sessMuxLast = sess.mux;
+      const joinedName = `${dateStamp()} ${APP_NAME}-Slideshow of ${items.length}-${W}x${H}.mp4`;
+      sess = await startEncoder(W, H, fps, !opts.only, joinedName, { preview }); sessMuxLast = sess.mux;
       if (!opts.only) await addAudioTrack(sess, Math.max(1, Math.round(tl.total * fps)) / fps);
       await encodeSequence(sess, tl, preview ? 'Preview' : '', null, { ropts, fades: !opts.only, ...range });
       const blob = await finishEncoder(sess); sess = null;
       if (preview) { showPlayer(blob, opts.only ? 'Transition preview' : 'Slideshow preview (low resolution)'); return; }
-      const name = `${dateStamp()} ${APP_NAME}-Slideshow of ${items.length}-${W}x${H}.mp4`;
+      const name = blob.native ? blob.name : joinedName;
       download(blob, name); saved.push(name); done = items.length;
       showResult(blob, name, `${items.length} slides`);
     } else {
@@ -6114,11 +6253,12 @@ async function exportBatch(opts = {}) {
         if (tl.E[0].kind === 'photo') await ensureEntryLoaded(tl.E[0]);   // the photo's own shape decides the size when the frame is "Photo"
         const dims = outDims();
         if (canvas.width !== dims.W || canvas.height !== dims.H) { canvas.width = dims.W; canvas.height = dims.H; }
-        sess = await startEncoder(dims.W, dims.H, fps); sessMuxLast = sess.mux;
+        const base = it.kind === 'card' ? 'Title card ' + (n + 1) : it.name.replace(/\.[^.]+$/, '');
+        const fname = `${dateStamp()} ${APP_NAME}-${safeName(base)}-${dims.W}x${dims.H}.mp4`;
+        sess = await startEncoder(dims.W, dims.H, fps, false, fname); sessMuxLast = sess.mux;
         await encodeSequence(sess, tl, label, f => busy.progress((n + f) / items.length));
         const blob = await finishEncoder(sess); sess = null;
-        const base = it.kind === 'card' ? 'Title card ' + (n + 1) : it.name.replace(/\.[^.]+$/, '');
-        const name = `${dateStamp()} ${APP_NAME}-${safeName(base)}-${dims.W}x${dims.H}.mp4`;
+        const name = blob.native ? blob.name : fname;
         if (useZip) zipFiles.push({ name, blob }); else { download(blob, name); if (!IS_IOS) await sleep(400); }
         saved.push(name); done++;
       }
@@ -6133,8 +6273,9 @@ async function exportBatch(opts = {}) {
       }
     }
     $('#bResult').innerHTML = $('#result').innerHTML;
+    $$('#bResult [data-nat]').forEach(b => { const src = $(`#result [data-nat="${b.dataset.nat}"]`); if (src) b.onclick = src.onclick; });
     diag(`Slideshow export finished: ${done} slides in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
-    if (IS_IOS) offerPending(joined ? 'Your slideshow is ready' : saved.length === 1 ? 'Your video is ready' : `${saved.length} videos are ready`);
+    if (IS_IOS || native.platform === 'ios') offerPending(joined ? 'Your slideshow is ready' : saved.length === 1 ? 'Your video is ready' : `${saved.length} videos are ready`);
     else toast(joined ? 'Slideshow saved to Downloads.' : useZip ? `ZIP file with ${saved.length} videos saved to Downloads.` : `${saved.length} videos saved to Downloads.`);
   } catch (e) {
     if (String(e && e.message) === 'cancelled') toast(preview ? 'Preview cancelled.' : `Export cancelled after ${done} slide${done === 1 ? '' : 's'}.`);
@@ -6544,6 +6685,7 @@ for (const [id, f] of Object.entries(CDMAP)) {
 /* ---------- Morph point editor ---------- */
 const MS = { mT: 50, it: null, sel: -1, w: 0, h: 0, drag: null, get lag() { return MS.it ? (MS.it.tr.lag ?? 30) : 30; }, set lag(v) { if (MS.it) MS.it.tr.lag = v; } };
 async function openMorphEditor(it, redo) {
+  if (busyNow()) return;
   const on = batch.items.filter(i => i.on), k = on.indexOf(it);
   if (k < 0 || k >= on.length - 1) return toast('This slide or the next one is hidden, so there is nothing to morph into.');
   let { W, H } = outDims(); const s = 720 / Math.max(W, H);
@@ -6792,6 +6934,7 @@ async function systemCheck() {
   add('Keeps depth map files between visits', cache, cache ? 'Yes' : 'No – downloads each visit');
   const ua = navigator.userAgent;
   const br = /Edg\//.test(ua) ? 'Microsoft Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Unknown';
+  await nativeReady; if (NATIVE) add('DeepParallax app', native.ok, native.ok ? `Yes – Apple's own encoder makes the videos (${native.platform === 'ios' ? 'iPad' : 'Mac'})` : 'Its bridge failed – using the browser encoder');
   { const ac = await chooseAudio(); add('Sound in videos', !!ac, ac ? (ac.mux === 'aac' ? 'Yes (AAC)' : 'Yes (Opus: may not play in QuickTime)') : 'No – videos will be silent'); }
   rows.push(`<div><span>Browser</span><span>${br}${/EdgiOS|CriOS|iPhone|iPad/.test(ua) ? ' (iOS)' : ''}</span></div>`);
   diag('Browser check: ' + rows.map(r => r.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()).join(' | '));

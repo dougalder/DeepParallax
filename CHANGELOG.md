@@ -1,5 +1,20 @@
 # Version history
 
+## 2.0.2 — December 2026
+- **Fixed on iPad: "map async was not successful"** while creating a depth map. iPads and iPhones now
+  create depth maps on the main processor (a little slower, but reliable). On any device, if the
+  graphics chip fails part-way through, DeepParallax switches to the main processor and carries on,
+  and remembers to use it next time. Choosing *Create depth maps on: Graphics chip* on the Depth tab
+  still forces the graphics chip.
+
+## 2.0.1 — November 2026
+- **DeepParallax for Mac and iPad** (folder `swift-app`): a Swift app around DeepParallax. Apple's own
+  encoder writes the videos (H.264 or HEVC up to 4K, soundtrack as AAC); files save straight to
+  Downloads on a Mac, and to the app's folder and Share sheet on an iPad. The page works out by
+  itself when it is inside the app; in a browser nothing changes.
+- Fixed: starting a second export (or preview, or Play all) while one was running caused an error.
+  It now asks you to wait.
+
 ## 1.9.6 — November 2026
 - On-screen wording now talks about **creating the depth map** instead of "the AI": for example the
   **Create the depth map** button, **Depth map quality**, **Create depth maps on**, and the

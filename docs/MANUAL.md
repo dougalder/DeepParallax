@@ -1,6 +1,6 @@
 # DeepParallax manual
 
-Version 1.9.6
+Version 2.0.2
 
 This manual explains every part of DeepParallax in plain language. Technical words are explained
 the first time they appear, and there is a [glossary](#18-glossary) at the end.
@@ -72,7 +72,7 @@ your default browser. To choose a different browser on a Mac, right-click the fi
 **Open With**. (The launcher page, `index.html`, is only an introduction; the app is all in
 `DeepParallax.html`.)
 
-The version number is shown in small type next to the app's name, for example **v1.9.6**.
+The version number is shown in small type next to the app's name, for example **v2.0.2**.
 
 ![The start screen](images/start-screen.jpg)
 
@@ -453,7 +453,9 @@ never wobbles with the camera move. The preview shows it too.
   [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 - **Detail**: Fast, Normal or High. Higher looks at the photo in more detail but takes longer and
   uses more memory.
-- **Create depth maps on**: *Automatic* uses the graphics chip when possible. *Main processor* is slower
+- **Create depth maps on**: *Automatic* uses the graphics chip when possible. *Main processor* is slower On iPhone and iPad, Automatic uses the main processor, because their graphics chips can
+  fail part-way through. If the graphics chip fails on any device, DeepParallax switches to the main
+  processor by itself and uses it from then on.
   but works everywhere; try it if creating the depth map fails.
 - **Make a depth map automatically when a photo loads**: on by default.
 - The small grey picture is the current depth map (white = near).

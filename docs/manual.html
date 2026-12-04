@@ -39,7 +39,7 @@ pre{background:var(--code);padding:12px;border-radius:8px;overflow-x:auto}
 </header>
 <main>
 <h1 id="deepparallax-manual">DeepParallax manual</h1>
-<p>Version 1.9.6</p>
+<p>Version 2.0.2</p>
 <p>This manual explains every part of DeepParallax in plain language. Technical words are explained
 the first time they appear, and there is a <a href="#18-glossary">glossary</a> at the end.</p>
 <h2 id="contents">Contents</h2>
@@ -101,7 +101,7 @@ with <strong>Share → Add to Home Screen</strong>.</p>
 your default browser. To choose a different browser on a Mac, right-click the file and choose
 <strong>Open With</strong>. (The launcher page, <code>index.html</code>, is only an introduction; the app is all in
 <code>DeepParallax.html</code>.)</p>
-<p>The version number is shown in small type next to the app's name, for example <strong>v1.9.6</strong>.</p>
+<p>The version number is shown in small type next to the app's name, for example <strong>v2.0.2</strong>.</p>
 <p><img alt="The start screen" src="images/start-screen.jpg" /></p>
 <h2 id="4-quick-start">4. Quick start</h2>
 <ol>
@@ -526,7 +526,9 @@ never wobbles with the camera move. The preview shows it too.</p>
   <a href="../THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a>).
 - <strong>Detail</strong>: Fast, Normal or High. Higher looks at the photo in more detail but takes longer and
   uses more memory.
-- <strong>Create depth maps on</strong>: <em>Automatic</em> uses the graphics chip when possible. <em>Main processor</em> is slower
+- <strong>Create depth maps on</strong>: <em>Automatic</em> uses the graphics chip when possible. <em>Main processor</em> is slower On iPhone and iPad, Automatic uses the main processor, because their graphics chips can
+  fail part-way through. If the graphics chip fails on any device, DeepParallax switches to the main
+  processor by itself and uses it from then on.
   but works everywhere; try it if creating the depth map fails.
 - <strong>Make a depth map automatically when a photo loads</strong>: on by default.
 - The small grey picture is the current depth map (white = near).</p>
