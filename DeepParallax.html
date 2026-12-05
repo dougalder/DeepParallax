@@ -2634,7 +2634,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 (async function () {
 'use strict';
 try {
-const APP_VERSION = '2.0.2';
+const APP_VERSION = '2.1.0';
 const DIAG = [];
 function diag(m) { DIAG.push(new Date().toISOString().slice(11, 19) + '  ' + m); if (DIAG.length > 400) DIAG.shift(); console.log('[DeepParallax] ' + m); }
 const UA = navigator.userAgent;
@@ -5350,7 +5350,7 @@ const TRANSITIONS = [
   ['iris', 'Iris (circle)'], ['star', 'Star wipe'], ['clock', 'Clock wipe'], ['morph', 'Morph (matching points)'],
 ];
 const trName = id => (TRANSITIONS.find(t => t[0] === id) || [0, id])[1];
-const newTransition = () => ({ ...(S.trType === 'crossblur' || S.trType === 'crosszoom' ? (S.trType = 'crossfade', {}) : {}), type: S.trType, dur: +S.trDur, color: '#ffffff', dir: 'left', soft: 30, amount: 50, points: 5, morph: [], auto: true, lag: 30 });
+const newTransition = () => ({ ...(S.trType === 'crossblur' || S.trType === 'crosszoom' ? (S.trType = 'crossfade', {}) : {}), type: S.trType, dur: +S.trDur, color: '#ffffff', dir: 'left', soft: 30, amount: 50, points: 5, morph: [], auto: true, lag: 0, mpts: 8, horizon: false });
 function trUses(type) {
   return { color: type === 'dip', dir: ['wipe', 'push', 'slide'].includes(type), soft: ['wipe', 'iris'].includes(type), amount: ['crossblur', 'crosszoom'].includes(type), points: type === 'star', morph: type === 'morph' };
 }
@@ -5532,15 +5532,72 @@ function warpMesh(dst, img, from, to, tris, W, H) {
     c.restore();
   }
 }
+/* ---------- the smooth warp ----------
+   A thin-plate spline bends the picture like a sheet of rubber so that every matched point lands where
+   it should, with no creases in between. It is fitted afresh for each moment of the morph and
+   sampled on a fine grid of small triangles. */
+const MORPH_EDGE = (() => { const e = []; for (const t of [0, 0.25, 0.5, 0.75]) e.push([t, 0], [1, t], [1 - t, 1], [0, 1 - t]); return e; })();   // 16 points that pin the frame's edges
+function tpsFit(src, dst, asp) {
+  // finds the smooth bend that carries each src point onto its dst point
+  const n = src.length, N = n + 3, M = Array.from({ length: N }, () => new Float64Array(N + 2));
+  const U = (x1, y1, x2, y2) => { const r2 = (x1 - x2) ** 2 + (y1 - y2) ** 2; return r2 > 1e-12 ? r2 * Math.log(r2) * 0.5 : 0; };
+  for (let i = 0; i < n; i++) {
+    const xi = src[i][0] * asp, yi = src[i][1];
+    for (let j = 0; j < n; j++) M[i][j] = i === j ? 1e-6 : U(xi, yi, src[j][0] * asp, src[j][1]);
+    M[i][n] = 1; M[i][n + 1] = xi; M[i][n + 2] = yi;
+    M[n][i] = 1; M[n + 1][i] = xi; M[n + 2][i] = yi;
+    M[i][N] = dst[i][0]; M[i][N + 1] = dst[i][1];
+  }
+  for (let c = 0; c < N; c++) {   // Gaussian elimination
+    let piv = c; for (let r = c + 1; r < N; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+    if (Math.abs(M[piv][c]) < 1e-12) continue;
+    [M[c], M[piv]] = [M[piv], M[c]];
+    for (let r = 0; r < N; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c]; if (!f) continue;
+      for (let k = c; k < N + 2; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  const wx = new Float64Array(N), wy = new Float64Array(N);
+  for (let i = 0; i < N; i++) { const d = M[i][i] || 1; wx[i] = M[i][N] / d; wy[i] = M[i][N + 1] / d; }
+  return (x, y) => {
+    const X = x * asp; let ox = wx[n] + wx[n + 1] * X + wx[n + 2] * y, oy = wy[n] + wy[n + 1] * X + wy[n + 2] * y;
+    for (let i = 0; i < n; i++) { const u = U(X, y, src[i][0] * asp, src[i][1]); ox += wx[i] * u; oy += wy[i] * u; }
+    return [ox, oy];
+  };
+}
+const MORPH_GRID = (() => {
+  const nx = 20, ny = 12, v = [], t = [];
+  for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) v.push([i / nx, j / ny]);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1; t.push([a, b, d], [a, d, c]); }
+  return { v, t };
+})();
+function morphPairs(points) {
+  // drops any pair that sits on top of another one, or on the frame's edge pins
+  const keep = [];
+  for (const q of points || []) {
+    const mx = (q.ax + q.bx) / 2, my = (q.ay + q.by) / 2;
+    if (MORPH_EDGE.some(([x, y]) => Math.hypot(x - mx, y - my) < 0.02) || keep.some(k => Math.hypot((k.ax + k.bx) / 2 - mx, (k.ay + k.by) / 2 - my) < 0.02 || Math.hypot(k.ax - q.ax, k.ay - q.ay) < 0.01 || Math.hypot(k.bx - q.bx, k.by - q.by) < 0.01)) continue;
+    keep.push(q);
+  }
+  return keep;
+}
 function morphDraw(ctx, A, B, p, points, W, H, lag = 0) {
   // lag: how far behind the near layer the background moves and dissolves (0 to 100)
-  const m = morphMesh(points || []), L = clamp(+lag || 0, 0, 100) / 100 * 0.6;
+  const L = clamp(+lag || 0, 0, 100) / 100 * 0.6;
   const pf = smooth01(clamp(p / (1 - L), 0, 1)), pb = smooth01(clamp((p - L) / (1 - L), 0, 1));
-  // the background's movement lags only half as much as its dissolve, which keeps the mesh from folding
-  const pmid = (pf + pb) / 2, prog = m.layer.map(l => l === 'bg' ? pmid : pf);
-  const cur = m.a.map((q, i) => [q[0] + (m.b[i][0] - q[0]) * prog[i], q[1] + (m.b[i][1] - q[1]) * prog[i]]);
+  const pmid = (pf + pb) / 2, keep = morphPairs(points), nE = MORPH_EDGE.length;
+  const pa = MORPH_EDGE.concat(keep.map(q => [q.ax, q.ay])), pbp = MORPH_EDGE.concat(keep.map(q => [q.bx, q.by]));
+  const layer = MORPH_EDGE.map(() => 'bg').concat(keep.map(q => q.layer === 'bg' ? 'bg' : 'fg'));
+  const prog = layer.map(l => l === 'bg' ? pmid : pf);
+  const cur = pa.map((q, i) => [q[0] + (pbp[i][0] - q[0]) * prog[i], q[1] + (pbp[i][1] - q[1]) * prog[i]]);
+  const asp = W / H, toA = tpsFit(cur, pa, asp), toB = tpsFit(cur, pbp, asp);
+  const edgeFix = (g, s) => [g[0] <= 1e-6 ? 0 : g[0] >= 1 - 1e-6 ? 1 : s[0], g[1] <= 1e-6 ? 0 : g[1] >= 1 - 1e-6 ? 1 : s[1]];   // the frame's edges stay put
+  const srcA = MORPH_GRID.v.map(g => edgeFix(g, toA(g[0], g[1]))), srcB = MORPH_GRID.v.map(g => edgeFix(g, toB(g[0], g[1])));
+  const ring = keep.map((q, i) => q.auto && q.layer === 'fg' && !q.center ? nE + i : -1).filter(i => i >= 0);
+  const m = { layer, ring };
   const ta = c2d('mA', W, H), tb = c2d('mB', W, H);
-  warpMesh(ta, A, m.a, cur, m.tris, W, H); warpMesh(tb, B, m.b, cur, m.tris, W, H);
+  warpMesh(ta, A, srcA, MORPH_GRID.v, MORPH_GRID.t, W, H); warpMesh(tb, B, srcB, MORPH_GRID.v, MORPH_GRID.t, W, H);
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(ta, 0, 0);
   const fgIdx = m.layer.map((l, i) => l === 'fg' ? i : -1).filter(i => i >= 0);
   if (L === 0 || pf === pb || !fgIdx.length) { ctx.globalAlpha = pb; ctx.drawImage(tb, 0, 0); ctx.restore(); return; }
@@ -5697,26 +5754,41 @@ function horizonLine(dg, th, blob) {
     return null;
   });
 }
-function autoMorphPoints(depthA, depthB) {
+function compassPoints(outline, K, w, h) {
+  // the outermost point of the shape in each of K directions, clockwise from the top, the way you
+  // would place points by hand around a shape in Morph Lab: 1 at the top, then round to the right
+  const pts = [];
+  for (let k = 0; k < K; k++) {
+    const a = -Math.PI / 2 + k * 2 * Math.PI / K, dx = Math.cos(a) * w / h, dy = Math.sin(a);
+    let best = null, bv = -Infinity;
+    for (const q of outline) { const v = q[0] / w * dx + q[1] / h * dy; if (v > bv) { bv = v; best = q; } }
+    pts.push(best);
+  }
+  return pts;
+}
+function autoMorphPoints(depthA, depthB, opts = {}) {
+  const K = opts.points === 6 ? 6 : 8;
   const A = depthGrid(depthA), B = depthGrid(depthB), tA = otsu3(A.g), tB = otsu3(B.g);
-  const pts = [], close = (p, q) => Math.hypot(p.ax - q.ax, p.ay - q.ay) < 0.03 || Math.hypot(p.bx - q.bx, p.by - q.by) < 0.03;
+  const pts = [], close = (p, q) => Math.hypot(p.ax - q.ax, p.ay - q.ay) < 0.04 || Math.hypot(p.bx - q.bx, p.by - q.by) < 0.04;
   const add = p => { if (!pts.some(q => close(p, q))) pts.push(p); };
   const okA = tA.spread > 0.1, okB = tB.spread > 0.1;
   const bA = okA ? nearBlob(A, tA) : null, bB = okB ? nearBlob(B, tB) : null;
   if (bA && bB) {
-    // the middle point only helps when the middle is inside both shapes (not under an arch or a curl)
-    const inMid = (bl, dg) => bl.inside(Math.round(bl.cy) * dg.w + Math.round(bl.cx));
-    if (inMid(bA, A) && inMid(bB, B)) add({ ax: (bA.cx + 0.5) / A.w, ay: (bA.cy + 0.5) / A.h, bx: (bB.cx + 0.5) / B.w, by: (bB.cy + 0.5) / B.h, auto: true, layer: 'fg', center: true });
-    const N = 28, oA = resampleOutline(traceOutline(bA, A.w, A.h), N), oB = resampleOutline(traceOutline(bB, B.w, B.h), N);
-    if (oA.length === N && oB.length === N) {
+    const oA = resampleOutline(traceOutline(bA, A.w, A.h), 120), oB = resampleOutline(traceOutline(bB, B.w, B.h), 120);
+    if (oA.length && oB.length) {
+      const cA = compassPoints(oA, K, A.w, A.h), cB = compassPoints(oB, K, B.w, B.h);
       const edge = (x, y, w, h) => x < w * 0.025 || y < h * 0.025 || x > w * 0.975 || y > h * 0.975;
-      for (const [p, q] of matchOutlines(oA, oB)) {
-        if (edge(p[0], p[1], A.w, A.h) || edge(q[0], q[1], B.w, B.h)) continue;   // points on the frame's edge would tear it
+      for (let k = 0; k < K; k++) {
+        const p = cA[k], q = cB[k];
+        if (!p || !q || edge(p[0], p[1], A.w, A.h) || edge(q[0], q[1], B.w, B.h)) continue;   // points on the frame's edge would tear it
         add({ ax: (p[0] + 0.5) / A.w, ay: (p[1] + 0.5) / A.h, bx: (q[0] + 0.5) / B.w, by: (q[1] + 0.5) / B.h, auto: true, layer: 'fg' });
       }
     }
+    // a middle point, when the middle is inside both shapes (not under an arch or a curl)
+    const inMid = (bl, dg) => bl.inside(Math.round(bl.cy) * dg.w + Math.round(bl.cx));
+    if (inMid(bA, A) && inMid(bB, B)) add({ ax: (bA.cx + 0.5) / A.w, ay: (bA.cy + 0.5) / A.h, bx: (bB.cx + 0.5) / B.w, by: (bB.cy + 0.5) / B.h, auto: true, layer: 'fg', center: true });
   }
-  if (okA && okB) {
+  if (opts.horizon && okA && okB) {
     const hA = horizonLine(A, tA, bA), hB = horizonLine(B, tB, bB);
     hA.forEach((p, k) => { const q = hB[k]; if (p && q) add({ ax: p[0], ay: p[1], bx: q[0], by: q[1], auto: true, layer: 'bg' }); });
   }
@@ -5725,7 +5797,7 @@ function autoMorphPoints(depthA, depthB) {
 function morphSig(a, b) {
   const one = e => e.kind === 'card' ? 'card' + e.card.id
     : [e.item ? e.item.id : 'open', ...['preset', 'kfCustom', 'duration', 'intensity', 'subject', 'frameZoom', 'frameX', 'frameY', 'cropAll'].map(k => e.item ? e.item[k] : S[k])].join(',');
-  return ['v2', one(a), one(b), S.aspect, S.framing].join('|');
+  return ['v3', one(a), one(b), S.aspect, S.framing].join('|');
 }
 async function drawDepthEntry(e, tl, target, ropts) {
   const c = target.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
@@ -5737,14 +5809,14 @@ async function drawDepthEntry(e, tl, target, ropts) {
 async function ensureAutoMorph(eA, eB, ropts, force) {
   // works out automatic points once, and again only if either slide's move or framing changes
   const tr = eA.trSrc || eA.tr; if (!tr || tr.auto === false) return;
-  const sig = morphSig(eA, eB); if (!force && tr.autoSig === sig) return;
+  const sig = morphSig(eA, eB) + '|' + (tr.mpts || 8) + (tr.horizon ? 'h' : ''); if (!force && tr.autoSig === sig) return;
   const W = canvas.width, H = canvas.height, s = Math.min(1, 480 / Math.max(W, H));
   const mk = () => { const c = document.createElement('canvas'); c.width = Math.max(2, Math.round(W * s)); c.height = Math.max(2, Math.round(H * s)); return c; };
   const dA = mk(), dB = mk();
   busy.progress(null, 'Finding matching points for the morph…');
   await drawDepthEntry(eA, eA.dur, dA, ropts);
   await drawDepthEntry(eB, 0, dB, ropts);
-  const auto = autoMorphPoints(dA, dB);
+  const auto = autoMorphPoints(dA, dB, { points: +tr.mpts || 8, horizon: !!tr.horizon });
   tr.morph = (tr.morph || []).filter(p => !p.auto).concat(auto); tr.autoSig = sig;
   eA.tr.morph = tr.morph;
   diag(`Morph: ${auto.length} automatic point pairs (${auto.filter(p => p.layer === 'fg').length} on the near layer)`);
@@ -6373,10 +6445,12 @@ function trEditorHTML(it) {
     ${u.soft ? miniSlider('Soft edge', 'soft', 0, 100, 1, '%', tr.soft) : ''}
     ${u.amount ? miniSlider(tr.type === 'crossblur' ? 'Amount of blur' : 'Amount of zoom', 'amount', 0, 100, 1, '%', tr.amount) : ''}
     ${u.points ? miniSlider('Star points', 'points', 3, 12, 1, '', tr.points) : ''}
-    ${u.morph ? `<p class="hint">The end of this slide is held still while it melts into the first frame of the next. Matching points make features glide onto each other.</p>
-      <label class="chk" style="margin-top:8px"><input type="checkbox" data-t="auto"${tr.auto !== false ? ' checked' : ''}>Place points automatically: around the nearest shape and along the horizon, using the depth map</label>
-      ${miniSlider('Background follows by', 'lag', 0, 100, 5, '%', tr.lag ?? 30)}
-      <p class="hint" style="margin-top:-4px">0% moves everything together. Higher values let the near layer move and dissolve first, with the background catching up, which looks more fluid.</p>
+    ${u.morph ? `<p class="hint">The end of this slide is held still while it melts into the first frame of the next. Matching points make shapes glide onto each other, 1 onto 1, 2 onto 2 and so on.</p>
+      <label class="chk" style="margin-top:8px"><input type="checkbox" data-t="auto"${tr.auto !== false ? ' checked' : ''}>Place points automatically around the nearest object, found with the depth map</label>
+      <div class="sel fieldgap"><label>Points around the object</label><select data-t="mpts"><option value="8"${(+tr.mpts || 8) === 8 ? ' selected' : ''}>8 (top, top-right, right… all the way round)</option><option value="6"${+tr.mpts === 6 ? ' selected' : ''}>6 (fewer, gentler)</option></select></div>
+      <label class="chk"><input type="checkbox" data-t="horizon"${tr.horizon ? ' checked' : ''}>Also match the horizon (hills and skylines)</label>
+      ${miniSlider('Background follows by', 'lag', 0, 100, 5, '%', tr.lag ?? 0)}
+      <p class="hint" style="margin-top:-4px">0% (as in Morph Lab) moves and dissolves everything together. Higher values let the object change first, with the background catching up.</p>
       <button class="btn wide" data-tb="morph" style="margin-top:6px">See and adjust the points… (${tr.morph.length} so far)</button>` : ''}
     <div class="row2"><button class="btn" data-tb="preview">▶ Preview this transition</button><button class="btn" data-tb="all">Use for every slide</button></div>`;
 }
@@ -6494,6 +6568,8 @@ function applyTrEdit(it, key, value) {
   const tr = it.tr;
   if (key === 'type') { tr.type = value; if (!tr.dur || tr.dur < 0.2) tr.dur = +S.trDur; if (tr.lag == null) tr.lag = 30; }
   else if (key === 'auto') { tr.auto = !!value; if (tr.auto) tr.autoSig = null; else tr.morph = tr.morph.filter(p => !p.auto); }
+  else if (key === 'mpts') { tr.mpts = +value === 6 ? 6 : 8; tr.autoSig = null; }      // worked out again next time they're needed
+  else if (key === 'horizon') { tr.horizon = !!value; tr.autoSig = null; }
   else if (key === 'dir' || key === 'color') tr[key] = value;
   else {
     const lim = { dur: [0.2, tr.type === 'morph' ? 6 : 4], soft: [0, 100], amount: [0, 100], points: [3, 12], lag: [0, 100] }[key];
@@ -6683,7 +6759,7 @@ for (const [id, f] of Object.entries(CDMAP)) {
 }
 
 /* ---------- Morph point editor ---------- */
-const MS = { mT: 50, it: null, sel: -1, w: 0, h: 0, drag: null, get lag() { return MS.it ? (MS.it.tr.lag ?? 30) : 30; }, set lag(v) { if (MS.it) MS.it.tr.lag = v; } };
+const MS = { mT: 50, it: null, sel: -1, w: 0, h: 0, drag: null, get lag() { return MS.it ? (MS.it.tr.lag ?? 0) : 0; }, set lag(v) { if (MS.it) MS.it.tr.lag = v; } };
 async function openMorphEditor(it, redo) {
   if (busyNow()) return;
   const on = batch.items.filter(i => i.on), k = on.indexOf(it);
@@ -6731,7 +6807,7 @@ function morphPreview() {
   morphRaf = requestAnimationFrame(() => {
     morphRaf = 0; if (!MS.it) return;
     const pv = $('#mPrev');
-    morphDraw(pv.getContext('2d'), $('#mA'), $('#mB'), MS.mT / 100, MS.it.tr.morph, MS.w, MS.h, MS.it.tr.lag ?? 30);
+    morphDraw(pv.getContext('2d'), $('#mA'), $('#mB'), MS.mT / 100, MS.it.tr.morph, MS.w, MS.h, MS.it.tr.lag ?? 0);
   });
 }
 function mPos(ev, wrap) {

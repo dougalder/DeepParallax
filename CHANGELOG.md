@@ -1,5 +1,15 @@
 # Version history
 
+## 2.1.0 — December 2026
+- **Morph Lab-style automatic morph points.** The morph finds the object with the depth map and places
+  8 points (or 6) around it, one at its outermost spot in each direction, clockwise from the top. The
+  same is done on the next picture, so 1 goes to 1, 2 to 2 and so on: top to top, right to right.
+  (Before, 28 points were spread along the outline, which made the morph busy and jarring.)
+- **Smoother morph.** Pictures are now bent like a rubber sheet pinned at the points (a thin-plate
+  spline) instead of being stretched in large flat triangles, so there are no creases or folds.
+- New settings for a morph: **Points around the object** (8 or 6) and **Also match the horizon**
+  (off at first). *Background follows by* now starts at 0%, as in Morph Lab.
+
 ## 2.0.2 — December 2026
 - **Fixed on iPad: "map async was not successful"** while creating a depth map. iPads and iPhones now
   create depth maps on the main processor (a little slower, but reliable). On any device, if the

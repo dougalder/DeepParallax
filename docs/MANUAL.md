@@ -1,6 +1,6 @@
 # DeepParallax manual
 
-Version 2.0.2
+Version 2.1.0
 
 This manual explains every part of DeepParallax in plain language. Technical words are explained
 the first time they appear, and there is a [glossary](#18-glossary) at the end.
@@ -72,7 +72,7 @@ your default browser. To choose a different browser on a Mac, right-click the fi
 **Open With**. (The launcher page, `index.html`, is only an introduction; the app is all in
 `DeepParallax.html`.)
 
-The version number is shown in small type next to the app's name, for example **v2.0.2**.
+The version number is shown in small type next to the app's name, for example **v2.1.0**.
 
 ![The start screen](images/start-screen.jpg)
 
@@ -308,35 +308,37 @@ The morph is based on the author's **Morph Lab** project. It works like the morp
 videos where one face turns into another: matching points on the two pictures are pulled onto each
 other while one picture dissolves into the other.
 
-*Automatic points.* With **Place points automatically** ticked (the default), DeepParallax looks at
-the depth view of both pictures and does two things:
-- It finds the **near layer**: the nearest shape that stands out from what is around it, such as a
-  tree, a person, a rock or a creature. (The ground is usually left out, because it slopes gently
-  towards the camera and is no nearer than the rest of its row.) It then follows that shape's edge
-  all the way round, the way you would place points by hand in Morph Lab, and puts 28 points evenly
-  along it, numbered in order. The same is done on the second picture, and the numbering is turned
-  so that point 1 meets the point that matches it best; after that, 2 goes to 2, 3 to 3 and so on.
-  If the middle of the shape is inside both shapes, one more point goes there. Points that would sit
-  on the edge of the frame are left out, because they would tear it.
-- It finds the **horizon**: the line where the middle distance meets the sky, and places up to six
-  points along it, so hills and skylines glide into each other.
+*Automatic points.* With **Place points automatically** ticked (the default), DeepParallax places
+the points for you, the way you would by hand in Morph Lab:
+- It uses the depth view of both pictures to find the **object**: the nearest shape that stands out
+  from what is around it, such as a face, a person, a tree, a rock or a creature. (The ground is
+  usually left out, because it slopes gently towards the camera and is no nearer than the rest of
+  its row.)
+- It puts **8 points** (or 6, if you choose) around the outside of that object, one at its
+  outermost spot in each direction: **1** at the top, **2** top-right, **3** right, **4**
+  bottom-right and so on clockwise. It does the same on the second picture, so **1 goes to 1, 2
+  to 2, 3 to 3**: top to top, right to right. If the middle of the object is inside both shapes,
+  one more point goes there. Points that would sit on the edge of the frame are left out, because
+  they would tear it.
+- **Points around the object** chooses 8 (closer fit) or 6 (fewer, gentler).
+- **Also match the horizon** (off at first) adds up to six points along the line where the
+  middle distance meets the sky, so hills and skylines glide into each other too.
 
 The points are worked out the first time the morph is needed (in the point editor, Play all, a
 preview or an export), and again only if either slide's camera move, length or framing changes.
 Pictures with no clear depth, and title cards, get no automatic points; the morph is then a plain
 dissolve, plus any points you add.
 
-*Background follows by* (0 to 100%, 30% at first) sets how far the background trails behind the
-near layer. At 0% everything moves and dissolves together. Higher values let the near layer move
-and dissolve first, with the background catching up a moment later, which looks more fluid,
-something like the layers of a pop-up book settling one after another.
+*Background follows by* (0 to 100%, 0% at first, as in Morph Lab) sets how far the background
+trails behind the object. At 0% everything moves and dissolves together. Higher values let the
+object change first, with the background catching up a moment later.
 
 *Adjusting the points by hand:*
 
 1. Choose **Morph (matching points)** for a transition, then click **See and adjust the points…**.
    DeepParallax draws the last frame of this slide and the first frame of the next, side by side.
-   The dots are coloured: **orange** for the near layer and **teal** for the horizon (both
-   automatic), and **blue** for your own.
+   The dots are coloured: **orange** for the points around the object and **teal** for the horizon
+   (both automatic), and **blue** for your own.
 2. Click a feature on either picture, such as the corner of an eye. A numbered dot appears in the
    same place on **both** pictures.
 3. Drag the dot on the other picture onto the **same** feature there. Dot 1 on the left and dot 1
@@ -351,15 +353,14 @@ something like the layers of a pop-up book settling one after another.
 
 To remove a pair, click one of its dots (it turns yellow) and click **Delete selected pair**, or press
 Delete on the keyboard. **Delete all pairs** starts again. **✨ Redo automatic points** finds the
-near layer and horizon again and replaces the orange and teal dots, keeping your blue ones. With no pairs at all, the morph is a plain
+object (and horizon) again and replaces the orange and teal dots, keeping your blue ones. With no pairs at all, the morph is a plain
 dissolve.
 
-How it works, briefly: DeepParallax joins the dots (plus the corners and edge midpoints of the frame)
-into a mesh of triangles. During the morph, every triangle moves from its place in the first
-picture to its place in the second, stretching the picture inside it, while the two pictures
-dissolve into each other. With *Background follows by* above 0%, the near layer's points move ahead
-of the rest, and a soft-edged mask shaped like the near layer lets it dissolve sooner than the
-background. Unlike the other transitions, a morph holds both slides still while it
+How it works, briefly: during the morph, each matched point travels from its place in the first
+picture to its place in the second. Both pictures are bent smoothly to follow the points, like a
+sheet of rubber pinned at the dots and around the frame's edges (a *thin-plate spline*: the
+smoothest bend that puts every pin where it should be), while they dissolve into each other. The
+bend has no creases or corners, so shapes flow rather than fold. Unlike the other transitions, a morph holds both slides still while it
 happens (the moving camera would pull the features away from their dots), so it adds its length to
 the slideshow.
 
@@ -662,6 +663,8 @@ paste it into your message; it shows what the app did, step by step.
 - **Lower third**: a strip with a name or place near the bottom of the picture, as on the TV news.
 - **Morph**: a transition where one picture melts into another while matching features glide onto
   each other.
+- **Thin-plate spline**: a way of bending a picture smoothly, like a rubber sheet, so that chosen
+  points land in chosen places.
 - **MP4**: the standard video file type, which almost every device can play.
 - **Parallax**: near things appearing to move more than far things when the viewpoint moves.
 - **PNG**: a picture file type that keeps full quality.
