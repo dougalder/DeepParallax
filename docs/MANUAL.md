@@ -333,28 +333,52 @@ dissolve, plus any points you add.
 trails behind the object. At 0% everything moves and dissolves together. Higher values let the
 object change first, with the background catching up a moment later.
 
-*Adjusting the points by hand:*
+*Seeing and adjusting the points:*
 
-1. Choose **Morph (matching points)** for a transition, then click **See and adjust the points…**.
-   DeepParallax draws the last frame of this slide and the first frame of the next, side by side.
-   The dots are coloured: **orange** for the points around the object and **teal** for the horizon
-   (both automatic), and **blue** for your own.
-2. Click a feature on either picture, such as the corner of an eye. A numbered dot appears in the
-   same place on **both** pictures.
-3. Drag the dot on the other picture onto the **same** feature there. Dot 1 on the left and dot 1
-   on the right are a pair.
-4. Repeat for other features: eyes, nose, mouth and chin for faces; rooftops, horizons and tree
-   tops for landscapes. Five to twenty pairs is usually plenty.
-5. Drag the **Try the morph** slider (or type a percentage in its box) to watch the in-between
-   pictures, and the **Background follows by** slider to try different delays. Drag any dot that
-   makes things smear. A dot you drag turns blue: it is yours now and is kept if the automatic points
-   are worked out again.
-6. Click **Done**.
+1. Choose **Morph (matching points)** for a transition. The **point editor** opens by itself, with
+   the last frame of this slide on the left and the first frame of the next slide on the right (on a
+   phone, one above the other), and
+   the numbered points already placed. This works from a slide's own transition (the small bar
+   between two rows), from **Standard transition** at the top of the Slides tab (when slides
+   already morph), and from **Use it for every slide** with Morph chosen. (It also opens again if
+   you change *Points around the object*, *Also match the horizon* or the automatic points
+   setting, so you can see the result.) When the show has more than one morph, **◀ Previous
+   morph** and **Next morph ▶** at the top of the editor step through them.
+2. Check the numbers. Each number on this slide glides to the **same number** on the next slide. A thin
+   dashed line joins the points around the object in order (1, 2, 3…), on both pictures, so you can
+   see at a glance whether the two paths run the same way. Point at any dot and a ring appears around
+   it **and** around its partner on the other picture.
+3. Fix whatever looks wrong:
+   - **Drag a dot** onto the right spot. A dot you move turns **blue**: it is yours now, and is kept
+     if the automatic points are worked out again.
+   - If every number on the next slide is one place off (1 sits where 2 should be), click
+     **⟳ Turn next slide's numbers** or **⟲ Turn next slide's numbers**. Each click moves all the
+     next slide's numbers one place around the object, clockwise or anticlockwise.
+   - If the next slide's numbers run the wrong way round the object, click **⇄ Reverse next slide's
+     order**. Point 1 stays where it is and the rest run the other way.
+   - **To add a pair** (the Morph Lab way): click a feature on one picture, such as the corner of
+     an eye. A yellow bar asks you to click the matching spot on the **other** picture; do that, and
+     the pair is made. (A faint, flashing partner marks where it would otherwise go; Esc cancels.)
+   - **↶ Undo** (or ⌘Z) takes back the last change, as many steps as you like.
+4. Watch it. **▶ Play the morph** plays the morph at its real length, again and again, until you
+   click **Stop**. Or drag the **Try the morph** slider (or type a percentage in its box) to look at
+   any moment in between. With **Show where each point travels** ticked, the preview shows each point
+   as a small line from where it starts (hollow circle) to where it ends (arrow head), with its
+   current position as a numbered dot. Long or crossing lines are the usual cause of a jarring morph.
+5. Try **Background follows by** if you'd like the object to change before the background.
+6. Click **Done**. The transition panel now shows small copies of the two pictures with their
+   numbered points, so you can check the pairs without opening the editor. Click them (or **Open
+   the point editor…**) to make more changes.
 
 To remove a pair, click one of its dots (it turns yellow) and click **Delete selected pair**, or press
-Delete on the keyboard. **Delete all pairs** starts again. **✨ Redo automatic points** finds the
-object (and horizon) again and replaces the orange and teal dots, keeping your blue ones. With no pairs at all, the morph is a plain
-dissolve.
+Delete on the keyboard. **Delete all pairs** removes every pair and turns automatic points off for
+this morph, so you can place your own from scratch (↶ Undo brings them back). **✨ Redo automatic
+points** finds the object (and horizon) again and replaces the orange and teal dots, keeping your
+blue ones. With no pairs at all, the morph is a plain dissolve.
+
+Tips for a smooth morph: fewer, well-matched points beat many. Match outlines to outlines (the top
+of one object to the top of the other, and so on), keep the numbers running the same way round on
+both pictures, and avoid lines that cross each other in the preview.
 
 How it works, briefly: during the morph, each matched point travels from its place in the first
 picture to its place in the second. Both pictures are bent smoothly to follow the points, like a
@@ -578,9 +602,21 @@ lens with a wide aperture.
 - **Save this frame (PNG)**: saves the current preview frame as a full-resolution picture.
 - **Preview: fast / sharp**: the preview's own quality. It doesn't affect the exported video.
 
-**How long does exporting take?** It depends on the computer, the resolution and the settings. On a
-recent Mac, a 6-second 1080p clip usually takes seconds, and 4K takes a few times longer. The
-progress box shows an estimate of the time left. In backup mode (see below) it's much slower.
+**How long does exporting take?** It depends on the computer, the browser, the resolution and the
+settings. Under the export settings (and under *Export slideshow* on the Slides tab) DeepParallax
+shows the **length of the video** and **about how long it will take to make**. Until you have made
+a video on that device, the time is a rough guess. After each export, DeepParallax remembers how
+fast that device and browser really were, so later estimates get closer. Doubling the resolution
+from 1080p to 4K makes four times as many pixels, so it takes roughly four times as long; *Best*
+render quality and 60 fps also take longer. While exporting, the progress box shows the time left.
+In backup mode (see below) it's much slower.
+
+**Is Chrome faster than Safari?** On a Mac, usually yes, especially at 4K. To avoid the flashes
+and torn frames Safari used to produce, DeepParallax makes Safari copy every frame through the
+computer's ordinary memory, which takes extra time. Chrome and Edge can pass frames straight from
+the graphics chip to the video encoder. The finished video looks the same in any of them. When you
+use Safari on a Mac, a tip about this appears in the export area. (The DeepParallax Mac app uses
+Apple's own encoder, so this doesn't apply to it in the same way.)
 
 ## 14. iPhone and iPad
 
@@ -628,7 +664,7 @@ progress box shows an estimate of the time left. In backup mode (see below) it's
 | Edges of objects look stretched | Lower Intensity or 3D amount, raise Edge protection, or choose a gentler move. |
 | An export on iPhone or iPad fails, or mentions memory or frames | Use 1080p. Close other apps and browser tabs, then try again. |
 | A transition looks too fast or slow | Click its bar between the rows on the Slides tab and change its Length. A transition can't be longer than half of either slide it joins. |
-| The morph smears or tears | Open *See and adjust the points…* and drag the dots near the tear onto matching features, or add pairs there. Very different pictures (one zoomed far in, a subject cut off by the edge) smear most. Lowering *Background follows by* also helps. |
+| The morph smears or tears | Open the point editor (choose Morph, or click *Open the point editor…*), turn on *Show where each point travels*, and drag the dots near the tear onto matching features, or add pairs there. Very different pictures (one zoomed far in, a subject cut off by the edge) smear most. Lowering *Background follows by* also helps. |
 | Flashing, jumping, torn or oddly coloured frames in a video made in Safari (1.9.3 and earlier) | Fixed in 1.9.4. Export again. |
 | A video made in Safari has no sound (versions 1.9.1 and earlier) | Fixed in 1.9.2. Export again. |
 | The slideshow flashes a grey, cloudy picture (the depth view) in Safari (1.9.1 and earlier) | Fixed in 1.9.2. Export again. |

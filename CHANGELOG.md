@@ -1,5 +1,33 @@
 # Version history
 
+## 2.2.2 — December 2026
+- **Export time estimate.** The export area and the Slides tab now show the video's length and about
+  how long it will take to make. The first estimate is a rough guess; after each export the real
+  speed of that device and browser is remembered, so estimates improve.
+- In Safari on a Mac, a tip explains that **Chrome or Edge usually export faster**, especially at 4K.
+- **The morph point editor fits phone screens:** the two pictures sit one above the other, the
+  buttons wrap, and the dots stay large enough to drag with a finger. Wording now says "this slide"
+  and "next slide" instead of left and right.
+
+## 2.2.1 — December 2026
+- **Choosing Morph as the Standard transition** now opens the point editor too (before, only a
+  slide's own transition did). If your slides don't morph yet, a message explains that
+  *Use it for every slide* applies it, and that button then opens the editor.
+- **◀ Previous morph / Next morph ▶** in the point editor step through every morph in the show.
+
+## 2.2.0 — December 2026
+- **The morph point editor opens by itself** when you choose Morph, showing the two pictures side by
+  side with their numbered points. It is larger, and fits on screen with its preview.
+- **Easier to check:** a dashed line joins the points in order on both pictures, and pointing at a
+  dot rings its partner on the other picture. The transition panel shows small copies of both
+  pictures with their points; click them to open the editor.
+- **Easier to fix:** *⟲ / ⟳ Turn right-hand numbers* moves all the right-hand numbers one place
+  round the object; *⇄ Reverse right-hand order* makes them run the other way; *↶ Undo* (⌘Z).
+- **Morph Lab-style adding:** click a spot on one picture, then the matching spot on the other.
+- **▶ Play the morph** loops it at its real length, and the preview can show where each point
+  travels (start, end and current position).
+- Points you move keep their place in the outline, so the object stays cleanly outlined.
+
 ## 2.1.0 — December 2026
 - **Morph Lab-style automatic morph points.** The morph finds the object with the depth map and places
   8 points (or 6) around it, one at its outermost spot in each direction, clockwise from the top. The

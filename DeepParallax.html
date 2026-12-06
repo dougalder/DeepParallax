@@ -90,7 +90,36 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 380px}
 .mwrap{position:relative;touch-action:none;cursor:crosshair}
 .mwrap canvas{width:100%;display:block;border-radius:6px;background:#000}
 .mwrap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-#mPrev{width:100%;display:block;border-radius:6px;background:#000;max-height:38vh;object-fit:contain}
+#mPrev{width:100%;display:block;border-radius:6px;background:#000;max-height:44vh;object-fit:contain}
+#morphEd .box{width:min(1500px,100%);overflow-x:hidden}
+#morphEd .mhead{flex-wrap:wrap}
+#morphEd .mbtns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:700px){
+  #morphEd{padding:6px}
+  #morphEd .box{padding:10px;border-radius:10px}
+  #morphEd .mpair{grid-template-columns:minmax(0,1fr) !important;gap:6px}
+  #morphEd .mbtns{justify-content:flex-start;width:100%}
+  #morphEd .mbtns .btn,#morphEd .mtools .btn{padding:6px 9px;font-size:12.5px}
+  #morphEd .mlow{grid-template-columns:minmax(0,1fr)}
+  #morphEd #mPrev{max-height:none}
+  #morphEd .hint{font-size:12px}
+}
+#morphEd .mpair{grid-template-columns:repeat(2,minmax(0,calc(34vh * var(--asp,1.78))));justify-content:center}
+#morphEd #mPrev{max-height:36vh}
+.mlow{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr);gap:14px;align-items:start}
+@media (max-width:800px){.mlow{grid-template-columns:1fr}}
+.mtools{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.mstep{display:none;margin:8px 0 0;padding:7px 10px;border-radius:8px;background:#ffcc33;color:#000;font-size:13px}
+.mstep.on{display:block}
+.mghost{animation:mpulse 1s ease-in-out infinite}
+@keyframes mpulse{50%{opacity:.35}}
+.mthumbs{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;margin:8px 0 2px;padding:0;border:0;background:none;cursor:pointer;text-align:left;font:inherit;color:var(--muted)}
+.mthumbs .mt{position:relative;display:block}
+.mthumbs img{width:100%;display:block;border-radius:5px;background:#000}
+.mthumbs .mi{position:relative;display:block}
+.mthumbs svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.mthumbs small{display:block;font-size:10.5px;margin-top:2px}
+.mthumbs:hover img{outline:2px solid var(--accent)}
 @media (max-width:640px){.mpair{grid-template-columns:1fr}}
 .tabs button{border:0;background:none;padding:11px 0 9px;cursor:pointer;color:var(--muted);font-weight:600;font-size:12px;border-bottom:2px solid transparent}
 .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
@@ -410,6 +439,7 @@ details.help summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
           <button class="btn primary" id="bExport">Export slideshow</button>
         </div>
         <p class="hint" id="bSummary"></p>
+        <p class="hint speedtip" style="display:none"></p>
         <p class="hint">Frame shape, resolution, text style and the Look and Lens settings apply to every slide. Transitions are only used in the single slideshow video. Depth maps that aren't made yet are made during the export.</p>
         <div id="bResult"></div>
 
@@ -625,6 +655,7 @@ details.help summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
             <option value="standard">Standard</option><option value="best">Best (slower)</option></select></div>
         </div>
         <p class="hint" style="margin-top:-4px" id="sizeInfo"></p>
+        <p class="hint speedtip" style="display:none"></p>
         <h3>File name</h3>
         <div class="field"><label>Clip name</label>
           <div class="tf"><input type="text" id="clipName" placeholder="Clip name (uses the preset name if blank)"><button class="clr" type="button" aria-label="Clear">✕</button></div>
@@ -661,24 +692,33 @@ details.help summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
   <p class="hint">This is a quick, low-resolution version for checking timing and transitions. The real export is sharp.</p>
 </div></div>
 <div class="modal" id="morphEd"><div class="box">
-  <div class="head"><span>Morph: mark matching points</span><button class="btn primary" id="mDone">Done</button></div>
-  <p class="hint" style="margin:-4px 0 8px">Click a feature on either picture (an eye, a chin, a rooftop) to add a pair of numbered dots, then drag each dot onto the same feature in the other picture. The morph slides each feature smoothly onto its partner. With no dots it is a plain dissolve. A few well-placed pairs (5 to 20) work best.</p>
+  <div class="head mhead"><span>Morph: matching points</span><span class="mbtns"><span class="mini" id="mWhich"></span><button class="btn" id="mPrevM" title="The morph before this one">◀ Previous morph</button><button class="btn" id="mNextM" title="The next morph in the show">Next morph ▶</button><button class="btn" id="mPlay">▶ Play the morph</button><button class="btn primary" id="mDone">Done</button></span></div>
+  <p class="hint" style="margin:-4px 0 6px">Each number on this slide glides to the <b>same number</b> on the next slide. The thin line joins the points in order, so you can see the path around the object on both pictures. <b>Drag a dot</b> to move it. <b>To add a pair</b>, click a spot on one picture, then click the matching spot on the other. Point at (or tap) a dot to see its partner.</p>
   <div class="mpair">
     <figure><figcaption>End of this slide</figcaption><div class="mwrap" data-side="a"><canvas id="mA"></canvas><svg></svg></div></figure>
     <figure><figcaption>Start of the next slide</figcaption><div class="mwrap" data-side="b"><canvas id="mB"></canvas><svg></svg></div></figure>
   </div>
-  <div class="row2" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+  <div id="mStep" class="mstep"></div>
+  <div class="mtools">
+    <button class="btn" id="mTurnL" title="Move every number on the next slide one place anticlockwise around the object">⟲ Turn next slide's numbers</button>
+    <button class="btn" id="mTurnR" title="Move every number on the next slide one place clockwise around the object">⟳ Turn next slide's numbers</button>
+    <button class="btn" id="mRev" title="Make the next slide's numbers run the other way round the object (1 stays put)">⇄ Reverse next slide's order</button>
+    <button class="btn" id="mUndo" title="Undo (⌘Z)">↶ Undo</button>
     <button class="btn" id="mDel">Delete selected pair</button>
     <button class="btn" id="mClear">Delete all pairs</button>
-    <button class="btn" id="mRedo" title="Find the near layer and horizon again and replace the automatic points (yours are kept)">✨ Redo automatic points</button>
+    <button class="btn" id="mRedo" title="Find the object again and replace the automatic points (yours are kept)">✨ Redo automatic points</button>
     <span class="mini" id="mCount" style="align-self:center"></span>
   </div>
-  <p class="hint" style="margin:0 0 8px"><span style="color:#4f5fe0">●</span> your points &nbsp; <span style="color:#f08a24">●</span> near layer (automatic) &nbsp; <span style="color:#16a3a3">●</span> horizon (automatic). Drag any dot to improve it; a dragged dot becomes yours and is kept when the automatic points are redone.</p>
-  <div class="grid2">
-    <div class="sl" data-k="mT" data-src="M" data-label="Try the morph" data-min="0" data-max="100" data-unit="%"></div>
-    <div class="sl" data-k="lag" data-src="M" data-label="Background follows by" data-min="0" data-max="100" data-step="5" data-unit="%"></div>
+  <div class="mlow">
+    <div><canvas id="mPrev"></canvas></div>
+    <div>
+      <div class="sl" data-k="mT" data-src="M" data-label="Try the morph" data-min="0" data-max="100" data-unit="%"></div>
+      <div class="sl" data-k="lag" data-src="M" data-label="Background follows by" data-min="0" data-max="100" data-step="5" data-unit="%"></div>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="mArrows" checked>Show where each point travels (on the preview)</label>
+      <p class="hint" style="margin:8px 0 0"><span style="color:#f08a24">●</span> found automatically on the object &nbsp; <span style="color:#16a3a3">●</span> horizon (automatic) &nbsp; <span style="color:#4f5fe0">●</span> yours (placed or moved by you; kept when the automatic points are redone) &nbsp; <span style="color:#ffcc33">●</span> selected</p>
+      <p class="hint" style="margin:6px 0 0"><b>Tips.</b> If every number on the next slide sits one place off (1 where 2 should be), use <b>⟳</b> or <b>⟲</b>. If they run the wrong way round, use <b>⇄</b>. Fewer, well-matched points give a smoother morph than many. Keys: ⌘Z undo, Delete removes the selected pair, Esc closes.</p>
+    </div>
   </div>
-  <canvas id="mPrev"></canvas>
 </div></div>
 <div id="toast"></div>
 <input type="file" id="fileIn" accept="image/*" multiple hidden>
@@ -2634,7 +2674,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 (async function () {
 'use strict';
 try {
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.2';
 const DIAG = [];
 function diag(m) { DIAG.push(new Date().toISOString().slice(11, 19) + '  ' + m); if (DIAG.length > 400) DIAG.shift(); console.log('[DeepParallax] ' + m); }
 const UA = navigator.userAgent;
@@ -4777,10 +4817,14 @@ function onChange(k, isEditor) {
     case 'straightEdges': processDepthSoon(); break;
     case 'aspect': case 'res': autoZDirty = true; fitCanvas(); updateSizeInfo(); updateFileName(); renderBatchSoon(); break;
     case 'previewQ': fitCanvas(); break;
-    case 'fps': case 'vquality': case 'codec': updateSizeInfo(); break;
+    case 'fps': case 'vquality': case 'codec': case 'rquality': updateSizeInfo(); renderBatchSoon(); break;
     case 'bg': if (photo) toast('The new fill colour applies the next time you load a transparent image.'); break;
     case 'model': case 'engine': aiModel = null; aiKey = ''; break;
-    case 'trType': case 'trDur': case 'ssFadeIn': case 'ssFadeOut': renderBatchSoon(); break;
+    case 'trType':
+      renderBatchSoon();
+      if (S.trType === 'morph' && !openFirstMorph()) toast(batch.items.length < 2 ? 'New photos will now morph into each other. Add at least two slides, and the point editor will show the matching points.' : 'New photos will morph. To morph the slides you already have, click “Use it for every slide”: the point editor then opens with the matching points.', 7000);
+      break;
+    case 'trDur': case 'ssFadeIn': case 'ssFadeOut': renderBatchSoon(); break;
   }
   if (/^(tx|lt)/.test(k)) { drawPreviewOverlay(curTime); renderBatchSoon(); }
   requestRender();
@@ -4795,11 +4839,60 @@ function updateFileName() { $('#fnamePrev').textContent = videoName(); }
 $('#clipName').addEventListener('input', updateFileName);
 document.addEventListener('click', e => { const b = e.target.closest('.tf .clr'); if (!b) return; const i = b.previousElementSibling; i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); i.focus(); });
 function bitrateFor(W, H, fps) { const bpp = { standard: 0.06, high: 0.11, max: 0.2 }[S.vquality]; return Math.round(W * H * fps * bpp); }
+/* ---------- how long an export takes ----------
+   Speed is measured as millions of pixels drawn and encoded per second. Until this device has made a
+   video, a rough guess for its browser is used; after each export the real speed is remembered. */
+function speedKey() { return (native.ok ? 'app' : IS_IOS ? 'ios' : IS_WEBKIT ? 'safari' : 'chromium') + '-' + (CPU ? 'cpu' : wgpu ? 'gpu' : 'gl'); }
+function speedGuess() {
+  if (CPU) return 4;
+  if (native.ok) return IS_IOS || native.platform === 'ios' ? 20 : 45;
+  if (IS_IOS) return 15;
+  return IS_WEBKIT ? 30 : 70;
+}
+function speedNow() {
+  try { const m = JSON.parse(localStorage.getItem('dpSpeed') || '{}')[speedKey()]; if (m && m > 0) return { mps: m, learned: true }; } catch (e) {}
+  return { mps: speedGuess(), learned: false };
+}
+function speedLearn(W, H, frames, secs) {
+  if (frames < 24 || secs < 1) return;
+  const mps = W * H * frames / 1e6 / secs;
+  try {
+    const all = JSON.parse(localStorage.getItem('dpSpeed') || '{}'), k = speedKey();
+    all[k] = all[k] ? all[k] * 0.5 + mps * 0.5 : mps;
+    localStorage.setItem('dpSpeed', JSON.stringify(all));
+  } catch (e) {}
+}
+function fmtSecs(t) {
+  if (t < 10) return 'under 10 seconds';
+  if (t < 90) return `about ${Math.round(t / 5) * 5} seconds`;
+  if (t < 3600) return `about ${Math.round(t / 60)} minute${Math.round(t / 60) === 1 ? '' : 's'}`;
+  const h = Math.floor(t / 3600), m = Math.round((t % 3600) / 60);
+  return `about ${h} hour${h === 1 ? '' : 's'}${m ? ' ' + m + ' min' : ''}`;
+}
+function estimateExport(W, H, secs, slides = 1, morphs = 0) {
+  // seconds to make a video of `secs` seconds; slides and morphs add a little preparation each
+  const sp = speedNow(), frames = Math.max(1, Math.round(secs * +S.fps));
+  const q = S.rquality === 'best' ? 1.6 : 1;
+  const t = W * H * frames / 1e6 / sp.mps * q + slides * 1.5 + morphs * 2;
+  return { t, learned: sp.learned };
+}
+function estimateText(W, H, secs, slides, morphs) {
+  const e = estimateExport(W, H, secs, slides, morphs);
+  return `Takes ${fmtSecs(e.t)} to make${e.learned ? ' (based on your last exports here)' : ' (a rough guess until your first export on this device)'}.`;
+}
+function speedTipHTML() {
+  if (IS_WEBKIT && !IS_IOS && !native.ok) return '<b>Faster in Chrome or Edge.</b> On a Mac, Chrome and Edge usually make videos noticeably faster than Safari, especially at 4K. Safari has to copy every frame through ordinary memory to avoid flashes, which takes longer. The video looks the same either way.';
+  if (native.ok) return '';
+  if (IS_IOS) return 'On iPhone and iPad, 1080p is much quicker and more reliable than 4K.';
+  return '';
+}
+function updateSpeedTips() { const h = speedTipHTML(); $$('.speedtip').forEach(el => { el.innerHTML = h; el.style.display = h ? '' : 'none'; }); }
 function updateSizeInfo() {
   const { W, H } = outDims(), fps = +S.fps, br = bitrateFor(W, H, fps), dur = totalDuration();
   const mb = br * dur / 8 / 1048576;
   renderResSeg();
-  $('#sizeInfo').textContent = `${W} × ${H} pixels · about ${(br / 1e6).toFixed(0)} megabits per second · roughly ${mb < 10 ? mb.toFixed(1) : mb.toFixed(0)} MB for ${dur.toFixed(1)} s.`;
+  $('#sizeInfo').innerHTML = `<b>Video length ${dur.toFixed(1)} s.</b> ${estimateText(W, H, dur, 0, 0)}<br>${W} × ${H} pixels · about ${(br / 1e6).toFixed(0)} megabits per second · roughly ${mb < 10 ? mb.toFixed(1) : mb.toFixed(0)} MB.`;
+  updateSpeedTips();
 }
 /* ---------- the Swift app ----------
    Inside the DeepParallax Mac/iPad app, Apple's own video encoder writes the videos (with AAC sound)
@@ -5594,7 +5687,7 @@ function morphDraw(ctx, A, B, p, points, W, H, lag = 0) {
   const asp = W / H, toA = tpsFit(cur, pa, asp), toB = tpsFit(cur, pbp, asp);
   const edgeFix = (g, s) => [g[0] <= 1e-6 ? 0 : g[0] >= 1 - 1e-6 ? 1 : s[0], g[1] <= 1e-6 ? 0 : g[1] >= 1 - 1e-6 ? 1 : s[1]];   // the frame's edges stay put
   const srcA = MORPH_GRID.v.map(g => edgeFix(g, toA(g[0], g[1]))), srcB = MORPH_GRID.v.map(g => edgeFix(g, toB(g[0], g[1])));
-  const ring = keep.map((q, i) => q.auto && q.layer === 'fg' && !q.center ? nE + i : -1).filter(i => i >= 0);
+  const ring = keep.map((q, i) => q.layer === 'fg' && !q.center ? nE + i : -1).filter(i => i >= 0);
   const m = { layer, ring };
   const ta = c2d('mA', W, H), tb = c2d('mB', W, H);
   warpMesh(ta, A, srcA, MORPH_GRID.v, MORPH_GRID.t, W, H); warpMesh(tb, B, srcB, MORPH_GRID.v, MORPH_GRID.t, W, H);
@@ -6197,10 +6290,11 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
   const { W, H, fps } = sess;
   const best = S.rquality === 'best';
   const ropts = extra.ropts || { steps: best ? 160 : 90, samples: best ? 200 : 110, cpuSteps: best ? 64 : 40 };
-  const t0 = performance.now(); let lastUi = 0;
-  return runSequence(tlObj, {
+  const t0 = performance.now(); let lastUi = 0, nDone = 0;
+  const r = await runSequence(tlObj, {
     W, H, fps, ropts, t0: extra.t0 || 0, t1: extra.t1 == null ? null : extra.t1, fades: !!extra.fades,
     onFrame: async (out, f, N) => {
+      nDone = f + 1;
       if (ctx2d && (f % 8 === 0 || f === N - 1)) ctx2d.drawImage(out, 0, 0, canvas.width, canvas.height); // show progress in the preview
       if (sess.native) {
         await nativeFrame(sess, out, W, H, sess.frame); sess.frame++; sess.outputs++;
@@ -6230,6 +6324,8 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
       }
     }
   });
+  if (!extra.ropts) { speedLearn(W, H, nDone, (performance.now() - t0) / 1000); updateSizeInfo(); renderBatchSoon(); }
+  return r;
 }
 function iosSizeCheck(W, H) {
   if (IS_IOS && !native.ok && W * H > 1920 * 1088) toast('Tip: on iPhone and iPad, 1080p is much more reliable than larger sizes.', 6000);
@@ -6451,7 +6547,8 @@ function trEditorHTML(it) {
       <label class="chk"><input type="checkbox" data-t="horizon"${tr.horizon ? ' checked' : ''}>Also match the horizon (hills and skylines)</label>
       ${miniSlider('Background follows by', 'lag', 0, 100, 5, '%', tr.lag ?? 0)}
       <p class="hint" style="margin-top:-4px">0% (as in Morph Lab) moves and dissolves everything together. Higher values let the object change first, with the background catching up.</p>
-      <button class="btn wide" data-tb="morph" style="margin-top:6px">See and adjust the points… (${tr.morph.length} so far)</button>` : ''}
+      ${morphThumbHTML(it)}
+      <button class="btn wide" data-tb="morph" style="margin-top:6px">Open the point editor… (${tr.morph.length} pair${tr.morph.length === 1 ? '' : 's'})</button>` : ''}
     <div class="row2"><button class="btn" data-tb="preview">▶ Preview this transition</button><button class="btn" data-tb="all">Use for every slide</button></div>`;
 }
 function itemEditorHTML(it) {
@@ -6537,7 +6634,10 @@ function renderBatch() {
   if (focusKey) { const el = list.querySelector(`[data-f="${focusKey}"],[data-t="${focusKey}"]`); if (el) el.focus(); }
   const on = batch.items.filter(i => i.on);
   const total = on.length ? buildTimeline(listFromSlides(on)).total : 0;
-  $('#bSummary').textContent = on.length ? `${on.length} slide${on.length === 1 ? '' : 's'} · ${total.toFixed(1)} s ${S.bMode === 'joined' ? 'with transitions' : 'of video in total'} · ${outDims().W} × ${outDims().H}` : '';
+  if (on.length) {
+    const { W: sW, H: sH } = outDims(), mN = S.bMode === 'joined' ? on.slice(0, -1).filter(x => x.tr && x.tr.type === 'morph').length : 0;
+    $('#bSummary').innerHTML = `<b>${on.length} slide${on.length === 1 ? '' : 's'} · video length ${total.toFixed(1)} s${S.bMode === 'joined' ? ' with transitions' : ' in total'}</b> · ${sW} × ${sH}. ${estimateText(sW, sH, total, on.length, mN)}`;
+  } else $('#bSummary').textContent = '';
   $$('#bModeSeg button').forEach(b => b.classList.toggle('on', b.dataset.m === S.bMode));
   $('#bZipRow').style.display = S.bMode === 'separate' && !IS_IOS ? '' : 'none';
   $('#bExport').textContent = S.bMode === 'joined' ? 'Export slideshow' : 'Export each slide';
@@ -6566,7 +6666,7 @@ function applyItemEdit(it, field, value) {
 }
 function applyTrEdit(it, key, value) {
   const tr = it.tr;
-  if (key === 'type') { tr.type = value; if (!tr.dur || tr.dur < 0.2) tr.dur = +S.trDur; if (tr.lag == null) tr.lag = 30; }
+  if (key === 'type') { tr.type = value; if (!tr.dur || tr.dur < 0.2) tr.dur = +S.trDur; if (tr.lag == null) tr.lag = 0; }
   else if (key === 'auto') { tr.auto = !!value; if (tr.auto) tr.autoSig = null; else tr.morph = tr.morph.filter(p => !p.auto); }
   else if (key === 'mpts') { tr.mpts = +value === 6 ? 6 : 8; tr.autoSig = null; }      // worked out again next time they're needed
   else if (key === 'horizon') { tr.horizon = !!value; tr.autoSig = null; }
@@ -6608,9 +6708,12 @@ $('#bList').addEventListener('change', e => {
     else if (row) { row.querySelector('.kfmain b').textContent = `${batch.items.indexOf(it) + 1}. ${slideLabel(it)}`; if (it.kind === 'card') row.querySelector('img').src = cardThumbCached(it); }
   } else if (el.dataset.t && el.closest('.tredit')) {
     const it = itemById(el.closest('.tredit').dataset.id); if (!it) return;
-    applyTrEdit(it, el.dataset.t, el.type === 'checkbox' ? el.checked : el.value);
-    if (el.type === 'number') { const twin = el.closest('.field').querySelector('input[type=range]'); twin.value = it.tr[el.dataset.t]; el.value = it.tr[el.dataset.t]; }
+    const k = el.dataset.t, was = it.tr.type;
+    applyTrEdit(it, k, el.type === 'checkbox' ? el.checked : el.value);
+    if (el.type === 'number') { const twin = el.closest('.field').querySelector('input[type=range]'); twin.value = it.tr[k]; el.value = it.tr[k]; }
     renderBatch();
+    // choosing Morph (or changing how its points are found) shows the two pictures with their numbered points
+    if (it.tr.type === 'morph' && ((k === 'type' && was !== 'morph') || ['auto', 'mpts', 'horizon'].includes(k))) openMorphEditor(it);
   }
 });
 function openSlide(it) { return it.kind === 'card' ? showCard(it) : openBatchItem(it); }
@@ -6708,6 +6811,7 @@ $('#trAll').onclick = () => {
   if (batch.items.length < 2) return toast('Add at least two slides first.');
   for (const it of batch.items) { if (!it.tr) it.tr = newTransition(); it.tr.type = S.trType; it.tr.dur = +S.trDur; }
   renderBatch(); toast(`Every slide now changes with ${trName(S.trType).replace(/ \(.*\)/, '')}, ${(+S.trDur).toFixed(1)} s.`);
+  if (S.trType === 'morph') openFirstMorph();
 };
 $('#trRandom').onclick = () => {
   if (batch.items.length < 2) return toast('Add at least two slides first.');
@@ -6759,15 +6863,54 @@ for (const [id, f] of Object.entries(CDMAP)) {
 }
 
 /* ---------- Morph point editor ---------- */
-const MS = { mT: 50, it: null, sel: -1, w: 0, h: 0, drag: null, get lag() { return MS.it ? (MS.it.tr.lag ?? 0) : 0; }, set lag(v) { if (MS.it) MS.it.tr.lag = v; } };
+const MS = { mT: 50, it: null, sel: -1, hov: -1, pend: null, w: 0, h: 0, drag: null, undo: [], play: 0, get lag() { return MS.it ? (MS.it.tr.lag ?? 0) : 0; }, set lag(v) { if (MS.it) MS.it.tr.lag = v; } };
+const morphThumbs = new WeakMap();   // small copies of the two pictures, shown in the transition panel
+const TOUCH_UI = matchMedia('(pointer:coarse)').matches;
+function morphRing(pts) { return pts.map((p, i) => p.layer === 'fg' && !p.center ? i : -1).filter(i => i >= 0); }
+function morphDotsSVG(pts, side, w, h, o = {}) {
+  // numbered dots for one picture; o: {sel, hov, pend:{i,side}, lines}
+  const r = o.r || w * (o.small ? 0.03 : 0.013), X = p => (side === 'a' ? p.ax : p.bx) * w, Y = p => (side === 'a' ? p.ay : p.by) * h;
+  let s = '';
+  const R = morphRing(pts);
+  if (o.lines !== false && R.length >= 3) {
+    const d = R.map((i, n) => `${n ? 'L' : 'M'}${X(pts[i]).toFixed(1)} ${Y(pts[i]).toFixed(1)}`).join(' ') + ' Z';
+    s += `<path d="${d}" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="${r * 0.42}" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="${r * 0.16}" stroke-dasharray="${r * 0.6} ${r * 0.4}" stroke-linejoin="round"/>`;
+  }
+  pts.forEach((p, i) => {
+    const x = X(p), y = Y(p), on = i === o.sel, hv = i === o.hov;
+    const ghost = o.pend && o.pend.i === i && o.pend.side !== side;   // the partner you haven't placed yet
+    const col = on ? '#ffcc33' : !p.auto ? '#4f5fe0' : p.layer === 'bg' ? '#16a3a3' : '#f08a24';
+    const rr = r * (on || hv ? 1.35 : 1);
+    s += `<g data-i="${i}" style="cursor:move"${ghost ? ' class="mghost"' : ''}>${hv || on ? `<circle cx="${x}" cy="${y}" r="${rr * 1.9}" fill="none" stroke="${col}" stroke-width="${r * 0.3}" opacity=".9"/>` : ''}
+      <circle cx="${x}" cy="${y}" r="${rr}" fill="${ghost ? 'rgba(0,0,0,.25)' : col}" stroke="${ghost ? col : '#fff'}" stroke-width="${r * (ghost ? 0.35 : 0.25)}"${ghost ? ` stroke-dasharray="${r * 0.5} ${r * 0.35}"` : ''}/>
+      <text x="${x}" y="${y + r * 0.42}" text-anchor="middle" font-size="${r * 1.15}" font-weight="700" fill="${on ? '#000' : '#fff'}" style="pointer-events:none;font-family:sans-serif">${i + 1}</text></g>`;
+  });
+  return s;
+}
+function morphThumbHTML(it) {
+  const t = morphThumbs.get(it); if (!t) return '';
+  const pts = it.tr.morph || [];
+  const one = (side, src, cap) => `<span class="mt"><span class="mi"><img src="${src}" alt=""><svg viewBox="0 0 ${t.w} ${t.h}">${morphDotsSVG(pts, side, t.w, t.h, { small: true })}</svg></span><small>${cap}</small></span>`;
+  return `<button type="button" class="mthumbs" data-tb="morph" title="Open the point editor">${one('a', t.a, 'End of this slide')}${one('b', t.b, 'Start of the next')}</button>`;
+}
+function morphList() {
+  // the slides whose transition into the next visible slide is a morph
+  const on = batch.items.filter(i => i.on);
+  return on.slice(0, -1).filter(i => i.tr && i.tr.type === 'morph');
+}
+function openFirstMorph() {
+  const L = morphList(); if (!L.length) return false;
+  const it = L.includes(batch.trEditing) ? batch.trEditing : L[0];
+  batch.trEditing = it; renderBatch(); openMorphEditor(it); return true;
+}
 async function openMorphEditor(it, redo) {
   if (busyNow()) return;
   const on = batch.items.filter(i => i.on), k = on.indexOf(it);
   if (k < 0 || k >= on.length - 1) return toast('This slide or the next one is hidden, so there is nothing to morph into.');
-  let { W, H } = outDims(); const s = 720 / Math.max(W, H);
+  let { W, H } = outDims(); const s = 960 / Math.max(W, H);
   const w = Math.round(W * s / 2) * 2, h = Math.round(H * s / 2) * 2;
   const ca = $('#mA'), cb = $('#mB'); ca.width = cb.width = w; ca.height = cb.height = h;
-  MS.it = it; MS.sel = -1; MS.w = w; MS.h = h; MS.mT = 50;
+  MS.it = it; MS.sel = -1; MS.hov = -1; MS.pend = null; MS.w = w; MS.h = h; MS.mT = 50; MS.undo = [];
   busy.show('Getting the two pictures ready…', 'Drawing the last frame of this slide and the first of the next', true);
   let ok = false;
   await seqBegin(w, h);
@@ -6781,34 +6924,70 @@ async function openMorphEditor(it, redo) {
     ok = true;
   } catch (e) { if (String(e && e.message) !== 'cancelled') toast('Could not prepare the morph: ' + (e && e.message || e), 6000); }
   finally { await seqEnd(); busy.hide(); }
-  if (!ok) return;
+  if (!ok) { MS.it = null; return; }
+  // keep small copies for the transition panel
+  const tw = 360, th = Math.round(tw * h / w), small = src => { const c = document.createElement('canvas'); c.width = tw; c.height = th; c.getContext('2d').drawImage(src, 0, 0, tw, th); return c.toDataURL('image/jpeg', 0.82); };
+  morphThumbs.set(it, { a: small(ca), b: small(cb), w: tw, h: th });
   const pv = $('#mPrev'); pv.width = w; pv.height = h;
-  $$('#morphEd svg').forEach(sv => sv.setAttribute('viewBox', `0 0 ${w} ${h}`));
+  $$('#morphEd .mwrap svg').forEach(sv => sv.setAttribute('viewBox', `0 0 ${w} ${h}`));
+  $('#morphEd').style.setProperty('--asp', (w / h).toFixed(4));
   syncControls();
+  const L = morphList(), n = L.indexOf(it);
+  $('#mWhich').textContent = L.length > 1 ? `Morph ${n + 1} of ${L.length}` : '';
+  $('#mPrevM').style.display = $('#mNextM').style.display = L.length > 1 ? '' : 'none';
+  $('#mPrevM').disabled = n <= 0; $('#mNextM').disabled = n >= L.length - 1;
   $('#morphEd').classList.add('on');
   drawMorphDots(); morphPreview();
+  requestAnimationFrame(drawMorphDots);
 }
 function drawMorphDots() {
-  const pts = MS.it ? MS.it.tr.morph : [], r = MS.w * 0.013;
+  const pts = MS.it ? MS.it.tr.morph : [];
   for (const side of ['a', 'b']) {
-    const sv = $(`#morphEd .mwrap[data-side=${side}] svg`);
-    sv.innerHTML = pts.map((p, i) => {
-      const x = (side === 'a' ? p.ax : p.bx) * MS.w, y = (side === 'a' ? p.ay : p.by) * MS.h, on = i === MS.sel;
-      const col = on ? '#ffcc33' : !p.auto ? '#4f5fe0' : p.layer === 'bg' ? '#16a3a3' : '#f08a24';
-      return `<g data-i="${i}" style="cursor:move"><circle cx="${x}" cy="${y}" r="${r * (on ? 1.35 : 1)}" fill="${col}" stroke="#fff" stroke-width="${r * 0.25}"/>
-        <text x="${x}" y="${y + r * 0.42}" text-anchor="middle" font-size="${r * 1.15}" font-weight="700" fill="${on ? '#000' : '#fff'}" style="pointer-events:none;font-family:sans-serif">${i + 1}</text></g>`;
-    }).join('');
+    const sv = $(`#morphEd .mwrap[data-side=${side}] svg`), shown = sv.getBoundingClientRect().width || MS.w;
+    // dots keep a usable size on screen: at least 9 points across (12 on touch screens)
+    const r = Math.max(MS.w * 0.013, (TOUCH_UI ? 10 : 9) * MS.w / shown);
+    sv.innerHTML = morphDotsSVG(pts, side, MS.w, MS.h, { sel: MS.sel, hov: MS.hov, pend: MS.pend, r });
   }
   $('#mCount').textContent = `${pts.length} pair${pts.length === 1 ? '' : 's'}${MS.sel >= 0 ? ` · pair ${MS.sel + 1} selected` : ''}`;
+  $('#mUndo').disabled = !MS.undo.length;
+  const st = $('#mStep');
+  if (MS.pend) { st.innerHTML = `Now click on the <b>${MS.pend.side === 'a' ? 'next slide' : 'end of this slide'}</b> where point <b>${MS.pend.i + 1}</b> goes (or drag its faint partner there). Esc cancels.`; st.classList.add('on'); }
+  else st.classList.remove('on');
 }
 let morphRaf = 0;
 function morphPreview() {
   if (morphRaf) return;
   morphRaf = requestAnimationFrame(() => {
     morphRaf = 0; if (!MS.it) return;
-    const pv = $('#mPrev');
-    morphDraw(pv.getContext('2d'), $('#mA'), $('#mB'), MS.mT / 100, MS.it.tr.morph, MS.w, MS.h, MS.it.tr.lag ?? 0);
+    const pv = $('#mPrev'), ctx = pv.getContext('2d'), tr = MS.it.tr, pts = tr.morph, p = MS.mT / 100;
+    morphDraw(ctx, $('#mA'), $('#mB'), p, pts, MS.w, MS.h, tr.lag ?? 0);
+    if (!$('#mArrows').checked || !pts.length) return;
+    // where each point starts (hollow), ends (arrow head) and is now (filled)
+    const W = MS.w, H = MS.h, r = W * 0.008, e = smooth01(clamp(p, 0, 1));
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.lineCap = 'round';
+    pts.forEach((q, i) => {
+      const x0 = q.ax * W, y0 = q.ay * H, x1 = q.bx * W, y1 = q.by * H, xc = x0 + (x1 - x0) * e, yc = y0 + (y1 - y0) * e;
+      const col = i === MS.sel ? '#ffcc33' : !q.auto ? '#7d8bff' : q.layer === 'bg' ? '#2fd0d0' : '#ffa040';
+      ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = r * 0.9; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = r * 0.4; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      const a = Math.atan2(y1 - y0, x1 - x0), L = Math.hypot(x1 - x0, y1 - y0);
+      if (L > r * 3) { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - Math.cos(a - 0.45) * r * 3, y1 - Math.sin(a - 0.45) * r * 3); ctx.lineTo(x1 - Math.cos(a + 0.45) * r * 3, y1 - Math.sin(a + 0.45) * r * 3); ctx.closePath(); ctx.fill(); }
+      ctx.lineWidth = r * 0.35; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(x0, y0, r * 1.1, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(xc, yc, r * 1.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#000'; ctx.font = `700 ${r * 1.8}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), xc, yc + r * 0.1);
+    });
+    ctx.restore();
   });
+}
+function morphChanged() { drawMorphDots(); morphPreview(); }
+function morphPushUndo() {
+  const s = JSON.stringify(MS.it.tr.morph);
+  if (MS.undo[MS.undo.length - 1] !== s) { MS.undo.push(s); if (MS.undo.length > 60) MS.undo.shift(); }
+}
+function morphUndo() {
+  if (!MS.undo.length) return toast('Nothing to undo.');
+  const pts = JSON.parse(MS.undo.pop()); MS.it.tr.morph.length = 0; MS.it.tr.morph.push(...pts);
+  MS.sel = -1; MS.pend = null; morphChanged();
 }
 function mPos(ev, wrap) {
   const r = wrap.getBoundingClientRect();
@@ -6816,32 +6995,95 @@ function mPos(ev, wrap) {
 }
 $$('#morphEd .mwrap').forEach(wrap => {
   wrap.addEventListener('pointerdown', ev => {
-    ev.preventDefault();
+    ev.preventDefault(); morphStop();
     const side = wrap.dataset.side, pts = MS.it.tr.morph, g = ev.target.closest('g[data-i]');
-    if (g) MS.sel = +g.dataset.i;
-    else { const [x, y] = mPos(ev, wrap); pts.push({ ax: x, ay: y, bx: x, by: y }); MS.sel = pts.length - 1; }
+    morphPushUndo();
+    const [x, y] = mPos(ev, wrap);
+    if (g) {
+      MS.sel = +g.dataset.i;
+      if (MS.pend && MS.pend.i === MS.sel && MS.pend.side !== side) MS.pend = null;   // picked up the faint partner
+    } else if (MS.pend && MS.pend.side !== side && pts[MS.pend.i]) {
+      // second click of a new pair: this is where its partner goes
+      const p = pts[MS.pend.i]; if (side === 'a') { p.ax = x; p.ay = y; } else { p.bx = x; p.by = y; }
+      MS.sel = MS.pend.i; MS.pend = null;
+    } else {
+      pts.push({ ax: x, ay: y, bx: x, by: y, auto: false, layer: 'fg', center: true });
+      MS.sel = pts.length - 1; MS.pend = { i: MS.sel, side };
+    }
     MS.drag = { side, id: ev.pointerId };
     wrap.setPointerCapture(ev.pointerId);
-    drawMorphDots(); morphPreview();
+    morphChanged();
   });
   wrap.addEventListener('pointermove', ev => {
-    if (!MS.drag || MS.drag.id !== ev.pointerId || MS.sel < 0) return;
+    if (!MS.drag) {   // pointing at a dot shows its partner on the other picture
+      const g = ev.target.closest && ev.target.closest('g[data-i]'), i = g ? +g.dataset.i : -1;
+      if (i !== MS.hov) { MS.hov = i; drawMorphDots(); }
+      return;
+    }
+    if (MS.drag.id !== ev.pointerId || MS.sel < 0) return;
     const [x, y] = mPos(ev, wrap), p = MS.it.tr.morph[MS.sel];
     if (MS.drag.side === 'a') { p.ax = x; p.ay = y; } else { p.bx = x; p.by = y; }
     p.auto = false;   // a dot you've moved is yours now
-    drawMorphDots(); morphPreview();
+    morphChanged();
   });
+  wrap.addEventListener('pointerleave', () => { if (!MS.drag && MS.hov >= 0) { MS.hov = -1; drawMorphDots(); } });
   const end = () => { MS.drag = null; };
   wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
 });
-$('#mDel').onclick = () => { if (MS.sel < 0) return toast('Click a numbered dot first to select it.'); MS.it.tr.morph.splice(MS.sel, 1); MS.sel = -1; drawMorphDots(); morphPreview(); };
-$('#mRedo').onclick = () => { const it = MS.it; $('#morphEd').classList.remove('on'); MS.it = null; openMorphEditor(it, true); };
-$('#mClear').onclick = () => { MS.it.tr.morph.length = 0; MS.sel = -1; drawMorphDots(); morphPreview(); };
-$('#mDone').onclick = () => { $('#morphEd').classList.remove('on'); MS.it = null; renderBatch(); };
+function morphTurn(step, reverse) {
+  const pts = MS.it.tr.morph, R = morphRing(pts);
+  if (R.length < 3) return toast('This needs at least 3 points around the object. Use ✨ Redo automatic points first.');
+  morphPushUndo();
+  const old = R.map(i => [pts[i].bx, pts[i].by]), n = R.length;
+  R.forEach((i, j) => { const s = old[reverse ? (n - j) % n : (j + step + n) % n]; pts[i].bx = s[0]; pts[i].by = s[1]; pts[i].auto = false; });
+  morphChanged();
+  toast(reverse ? 'The next slide\'s numbers now run the other way round.' : `Each number on the next slide moved one place ${step > 0 ? 'clockwise' : 'anticlockwise'}.`, 2500);
+}
+$('#mTurnR').onclick = () => morphTurn(1);
+$('#mTurnL').onclick = () => morphTurn(-1);
+$('#mRev').onclick = () => morphTurn(0, true);
+$('#mUndo').onclick = morphUndo;
+$('#mDel').onclick = () => { if (MS.sel < 0) return toast('Click a numbered dot first to select it.'); morphPushUndo(); MS.it.tr.morph.splice(MS.sel, 1); MS.sel = -1; MS.pend = null; morphChanged(); };
+$('#mRedo').onclick = () => { const it = MS.it; morphStop(); $('#morphEd').classList.remove('on'); MS.it = null; openMorphEditor(it, true); };
+$('#mClear').onclick = () => {
+  morphPushUndo(); MS.it.tr.morph.length = 0; MS.it.tr.auto = false; MS.sel = -1; MS.pend = null; morphChanged();
+  toast('All pairs deleted, and automatic points turned off for this morph. Click one picture, then the other, to add your own pairs. ↶ Undo brings them back.', 6000);
+};
+// ▶ Play the morph: plays it at its real length, again and again, until stopped
+function morphStop() { if (MS.play) { cancelAnimationFrame(MS.play); MS.play = 0; $('#mPlay').textContent = '▶ Play the morph'; } }
+function morphSetT(v) {
+  MS.mT = v; const sl = $('#morphEd .sl[data-k=mT]');
+  if (sl) { sl.querySelector('input[type=range]').value = Math.round(v); sl.querySelector('input[type=number]').value = Math.round(v); }
+  morphPreview();
+}
+$('#mPlay').onclick = () => {
+  if (MS.play) return morphStop();
+  const dur = clamp(+MS.it.tr.dur || 1.5, 0.2, 10) * 1000, hold = 700, t0 = performance.now();
+  $('#mPlay').textContent = '❚❚ Stop';
+  const step = now => {
+    if (!MS.it) return morphStop();
+    const t = (now - t0) % (dur + hold * 2);
+    morphSetT(t < hold ? 0 : t < hold + dur ? (t - hold) / dur * 100 : 100);
+    MS.play = requestAnimationFrame(step);
+  };
+  MS.play = requestAnimationFrame(step);
+};
+$('#mArrows').onchange = morphPreview;
+addEventListener('resize', () => { if (MS.it) drawMorphDots(); });
+function morphGo(d) {
+  const L = morphList(), n = L.indexOf(MS.it), it = L[n + d]; if (!it) return;
+  morphStop(); $('#morphEd').classList.remove('on'); MS.it = null; MS.pend = null;
+  batch.trEditing = it; renderBatch(); openMorphEditor(it);
+}
+$('#mPrevM').onclick = () => morphGo(-1);
+$('#mNextM').onclick = () => morphGo(1);
+$('#mDone').onclick = () => { morphStop(); $('#morphEd').classList.remove('on'); MS.it = null; MS.pend = null; renderBatch(); };
 document.addEventListener('keydown', e => {
   if (!$('#morphEd').classList.contains('on')) return;
-  if ((e.key === 'Delete' || e.key === 'Backspace') && MS.sel >= 0 && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('#mDel').onclick(); }
-  if (e.key === 'Escape') $('#mDone').onclick();
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox';
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); morphUndo(); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && MS.sel >= 0 && !typing) { e.preventDefault(); $('#mDel').onclick(); }
+  if (e.key === 'Escape') { if (MS.pend) { morphUndo(); } else $('#mDone').onclick(); }
 });
 
 // drag to reorder (mouse and touch). The page as a whole follows the pointer: Safari stops sending
