@@ -404,17 +404,22 @@ videos where one face turns into another: matching points on the two pictures ar
 other while one picture dissolves into the other.</p>
 <p><em>Automatic points.</em> With <strong>Place points automatically</strong> ticked (the default), DeepParallax places
 the points for you, the way you would by hand in Morph Lab:
-- It uses the depth view of both pictures to find the <strong>object</strong>: the nearest shape that stands out
-  from what is around it, such as a face, a person, a tree, a rock or a creature. (The ground is
-  usually left out, because it slopes gently towards the camera and is no nearer than the rest of
-  its row.)
-- It puts <strong>8 points</strong> (or 6, if you choose) around the outside of that object, one at its
-  outermost spot in each direction: <strong>1</strong> at the top, <strong>2</strong> top-right, <strong>3</strong> right, <strong>4</strong>
-  bottom-right and so on clockwise. It does the same on the second picture, so <strong>1 goes to 1, 2
-  to 2, 3 to 3</strong>: top to top, right to right. If the middle of the object is inside both shapes,
-  one more point goes there. Points that would sit on the edge of the frame are left out, because
-  they would tear it.
-- <strong>Points around the object</strong> chooses 8 (closer fit) or 6 (fewer, gentler).
+- It uses the depth map of both pictures to find the <strong>object</strong>: the nearest shape that stands out
+  from what is around it, such as a face, a person, a tree, a rock or a creature. It tries several
+  depth levels and keeps the outline that runs along the <strong>sharpest steps in the depth map</strong>, which
+  is usually the object's real edge. (The ground is left out: it slopes gently towards the camera,
+  so it has no sharp step, and it runs along the edge of the frame.)
+- It then places points on that outline the way you would in Morph Lab. First the four extremes:
+  <strong>1</strong> at the top (north), then the far right (east), the bottom (south) and the far left (west).
+  Then, in each gap between two of these, one point on the spot of the outline that sticks out (or
+  curves in) the most. With 8 points, the numbers run clockwise: <strong>1</strong> top, <strong>2</strong> between top and
+  right, <strong>3</strong> right, <strong>4</strong> between right and bottom, <strong>5</strong> bottom, <strong>6</strong>, <strong>7</strong> left and <strong>8</strong>.
+  The second picture gets the same, so top goes to top, right to right, and so on.
+- Every automatic point sits on the outline, so all of them are joined by the dashed line in the
+  point editor. (Pairs you add yourself are not on the line.) Parts of the outline lying along the
+  edge of the frame get no points, because points there would tear it.
+- <strong>Points around the object</strong> chooses 8 (closer fit) or 6 (fewer, gentler). With 6, the four
+  extremes are kept and the in-between points go into the two longest gaps.
 - <strong>Also match the horizon</strong> (off at first) adds up to six points along the line where the
   middle distance meets the sky, so hills and skylines glide into each other too.</p>
 <p>The points are worked out the first time the morph is needed (in the point editor, Play all, a
@@ -689,7 +694,10 @@ In backup mode (see below) it's much slower.</p>
 <p><strong>Is Chrome faster than Safari?</strong> On a Mac, usually yes, especially at 4K. To avoid the flashes
 and torn frames Safari used to produce, DeepParallax makes Safari copy every frame through the
 computer's ordinary memory, which takes extra time. Chrome and Edge can pass frames straight from
-the graphics chip to the video encoder. The finished video looks the same in any of them. When you
+the graphics chip to the video encoder. The finished video looks the same in any of them. Since version 2.3.2 most frames also skip one of Safari's copies, which narrows the gap. Morphs used to be by far the slowest part in Safari;
+since version 2.3.1 they are drawn on the graphics chip there too. If Safari is still much slower
+for you, make a short export, then use <strong>Copy a report</strong> (see <em>Browser check and reports</em>): the
+report lists how long each part of every frame took. When you
 use Safari on a Mac, a tip about this appears in the export area. (The DeepParallax Mac app uses
 Apple's own encoder, so this doesn't apply to it in the same way.)</p>
 <h2 id="14-iphone-and-ipad">14. iPhone and iPad</h2>

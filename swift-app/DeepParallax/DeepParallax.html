@@ -2674,7 +2674,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 (async function () {
 'use strict';
 try {
-const APP_VERSION = '2.2.2';
+const APP_VERSION = '2.3.2';
 const DIAG = [];
 function diag(m) { DIAG.push(new Date().toISOString().slice(11, 19) + '  ' + m); if (DIAG.length > 400) DIAG.shift(); console.log('[DeepParallax] ' + m); }
 const UA = navigator.userAgent;
@@ -4345,6 +4345,7 @@ function renderFrameGPU(t, opt = {}) {
     for (let y = 0; y < H; y++) img.data.set(bytes.subarray(y * bpr, y * bpr + W * 4), y * W * 4);
     buf.unmap(); buf.destroy();
     (opt.readback ? copyTarget(W, H) : ctx2d).putImageData(img, 0, 0);
+    if (opt.readback) { lastPx = { data: img.data, W, H }; pxGen++; }
   })();
   if (opt.wait) return dev.queue.onSubmittedWorkDone();
 }
@@ -4480,10 +4481,15 @@ function renderFrameGL(t, opt = {}) {
     const img = new ImageData(W, H), row = W * 4;
     for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);   // 3D pictures are stored upside down
     copyTarget(W, H).putImageData(img, 0, 0);
+    lastPx = { data: img.data, W, H }; pxGen++;
     glCopied = true;
   }
 }
 let glCopied = false;
+// The pixels of the last 3D frame read back from the graphics chip (top row first). In Safari a frame
+// with nothing drawn over it is handed to the video encoder straight from these, which skips copying
+// the 4K picture out of a canvas again.
+let lastPx = null, pxGen = 0;
 
 let viewMode = 0, curTime = 0, playing = false, renderQueued = false, exporting = false;
 function requestRender() {
@@ -4945,7 +4951,7 @@ async function nativeSave(blob, name) {
 async function nativeFrame(sess, out, W, H, n) {
   const c = out.getContext('2d');
   if (native.mode === 'fetch') {
-    const d = c.getImageData(0, 0, W, H).data;
+    const px = out._px, d = px && px.W === W && px.H === H ? px.data : c.getImageData(0, 0, W, H).data;
     await nativeCall('frame', new Uint8Array(d.buffer, d.byteOffset, d.byteLength), { id: sess.id, n, fmt: 'rgba' });
   } else {
     const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.95));
@@ -5025,8 +5031,9 @@ async function startEncoder(W, H, fps, withAudio, name, opts = {}) {
   const { cfg, mux } = await chooseEncoder(W, H, fps);
   const ac = withAudio && sound ? await chooseAudio() : null;
   if (withAudio && sound && !ac) toast('This browser cannot put sound into videos, so this video will be silent. Chrome, Edge and recent Safari can.', 7000);
-  // Safari's encoder holds on to frames when asked for "best quality", so use its steady mode there
-  if (IS_WEBKIT && cfg.latencyMode) cfg.latencyMode = 'realtime';
+  // Safari's "realtime" mode keeps up by throwing frames away when it's busy (5 were lost in one 4K
+  // slideshow), so Safari now uses "quality" too. In that mode Safari's encoder can hold on to frames
+  // until it is told to finish; when frames pile up, it is asked to flush them (see encodeSequence).
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({ target, video: { codec: mux, width: W, height: H, frameRate: fps }, ...(ac ? { audio: { codec: ac.mux, numberOfChannels: 2, sampleRate: 48000 } } : {}), fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
   const sess = { W, H, fps, mux, muxer, target, err: null, outputs: 0, frame: 0, maxQueue: 0, encoder: null, aEnc: null, audioMux: ac && ac.mux };
@@ -5044,7 +5051,14 @@ async function startEncoder(W, H, fps, withAudio, name, opts = {}) {
     });
     sess.aEnc.configure({ codec: ac.codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 192000, ...(ac.mux === 'aac' ? { aac: { format: 'aac' } } : {}) });
   }
-  sess.encoder = new VideoEncoder({ output: (chunk, meta) => { sess.outputs++; muxer.addVideoChunk(chunk, meta); }, error: e => { sess.err = e; diag('Encoder error: ' + e.message); } });
+  const fdur = 1e6 / fps;
+  sess.dropped = 0; sess.lastTs = null;
+  sess.encoder = new VideoEncoder({ output: (chunk, meta) => {
+    // a gap between frame times means the encoder threw frames away
+    if (sess.lastTs != null && chunk.timestamp - sess.lastTs > fdur * 1.5) sess.dropped += Math.round((chunk.timestamp - sess.lastTs) / fdur) - 1;
+    sess.lastTs = Math.max(sess.lastTs ?? -Infinity, chunk.timestamp);
+    sess.outputs++; muxer.addVideoChunk(chunk, meta);
+  }, error: e => { sess.err = e; diag('Encoder error: ' + e.message); } });
   sess.encoder.configure(cfg);
   diag(`Encoder: ${cfg.codec} ${W}x${H} ${fps} fps, ${(cfg.bitrate / 1e6).toFixed(1)} Mbps, latency ${cfg.latencyMode || 'default'}`);
   return sess;
@@ -5062,7 +5076,7 @@ async function finishEncoder(sess) {
     sess.encoder.flush().then(() => { clearTimeout(tm); res(); }, e => { clearTimeout(tm); rej(e); });
   });
   if (sess.err) throw sess.err;
-  diag(`Encoder finished: ${sess.outputs} chunks for ${sess.frame} frames`);
+  diag(`Encoder finished: ${sess.outputs} chunks for ${sess.frame} frames${sess.dropped ? `, ${sess.dropped} thrown away by the encoder` : ''}${sess.flushes ? `, ${sess.flushes} flushes` : ''}`);
   if (!sess.outputs) throw new Error('The browser\'s video encoder produced no video. Please send Claude the report from Browser check.');
   sess.muxer.finalize();
   try { sess.encoder.close(); } catch (e) {}
@@ -5360,7 +5374,8 @@ function drawLowerThird(ctx, W, H, l1, l2, a) {
   ctx.restore();
 }
 function drawTextOverlay(ctx, W, H, tx, t, dur) {
-  if (!tx) return;
+  // returns true if any words were drawn
+  if (!tx) return false;
   const d = Math.max(0.5, dur), fi = Math.min(0.6, d / 5);
   let a;
   if (tx.when === 'start') a = env(t, 0.2, 0.2 + fi, Math.min(3.2, d - 0.2 - fi), Math.min(3.2 + fi, d - 0.2));
@@ -5368,7 +5383,9 @@ function drawTextOverlay(ctx, W, H, tx, t, dur) {
   else a = env(t, 0.2, 0.2 + fi, d - 0.2 - fi, d - 0.2);
   drawTitleBlock(ctx, W, H, tx.title, tx.sub, tx.pos, a);
   const li = Math.min(0.8, d * 0.15), lf = Math.min(0.5, d / 8);
-  drawLowerThird(ctx, W, H, tx.l1, tx.l2, env(t, li, li + lf, d - li - lf, d - li));
+  const b = env(t, li, li + lf, d - li - lf, d - li);
+  drawLowerThird(ctx, W, H, tx.l1, tx.l2, b);
+  return (a > 0 && !!(tx.title || tx.sub)) || (b > 0 && !!(tx.l1 || tx.l2));
 }
 const CARD_MOVES = [['none', 'No movement'], ['push', 'Push in'], ['pull', 'Pull out'], ['drift', 'Drift sideways'], ['rise', 'Rise'], ['orbit', 'Orbit']];
 function cardCamera(card, t) {
@@ -5675,6 +5692,72 @@ function morphPairs(points) {
   }
   return keep;
 }
+/* ---------- morph warping on the graphics chip ----------
+   Bending a 4K picture as hundreds of small triangles is slow on the main processor, which is where
+   Safari draws ordinary canvases in DeepParallax. So the bend and the dissolve are done by a small
+   WebGL program of their own, and the finished picture is read back as plain pixels (the same safe
+   way the 3D frames are read). If WebGL isn't available, the triangles are drawn as before. */
+const GLW = { gl: null, failed: false, n: 0 };
+let morphGen = 0;
+const PERF = { render: 0, morph: 0, nMorph: 0, frame: 0, wait: 0, direct: 0 };   // where export time goes, for the report
+function glWarpInit() {
+  if (GLW.gl || GLW.failed) return GLW.gl && !GLW.gl.isContextLost() ? GLW.gl : null;
+  try {
+    const c = document.createElement('canvas'); c.width = 16; c.height = 16;
+    const g = c.getContext('webgl2', { antialias: false, alpha: false, depth: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
+    if (!g) throw new Error('no WebGL2');
+    const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)); return s; };
+    const p = g.createProgram();
+    g.attachShader(p, sh(g.VERTEX_SHADER, `#version 300 es
+      in vec2 pos; in vec2 ua; in vec2 ub; out vec2 va; out vec2 vb;
+      void main() { va = ua; vb = ub; gl_Position = vec4(pos.x * 2.0 - 1.0, pos.y * 2.0 - 1.0, 0.0, 1.0); }`));
+    g.attachShader(p, sh(g.FRAGMENT_SHADER, `#version 300 es
+      precision highp float; uniform sampler2D A; uniform sampler2D B; uniform float mixv; in vec2 va; in vec2 vb; out vec4 o;
+      void main() { o = vec4(mix(texture(A, va).rgb, texture(B, vb).rgb, mixv), 1.0); }`));
+    g.linkProgram(p); if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(p));
+    g.useProgram(p);
+    GLW.loc = { pos: g.getAttribLocation(p, 'pos'), ua: g.getAttribLocation(p, 'ua'), ub: g.getAttribLocation(p, 'ub'), mixv: g.getUniformLocation(p, 'mixv') };
+    g.uniform1i(g.getUniformLocation(p, 'A'), 0); g.uniform1i(g.getUniformLocation(p, 'B'), 1);
+    GLW.vbuf = g.createBuffer(); GLW.ibuf = g.createBuffer();
+    const idx = new Uint16Array(MORPH_GRID.t.flat()); g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, GLW.ibuf); g.bufferData(g.ELEMENT_ARRAY_BUFFER, idx, g.STATIC_DRAW); GLW.n = idx.length;
+    g.bindBuffer(g.ARRAY_BUFFER, GLW.vbuf);
+    for (const [k, off] of [['pos', 0], ['ua', 8], ['ub', 16]]) { g.enableVertexAttribArray(GLW.loc[k]); g.vertexAttribPointer(GLW.loc[k], 2, g.FLOAT, false, 24, off); }
+    GLW.tex = [0, 1].map(() => { const t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+      for (const [a, v] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, a, v);
+      return t; });
+    GLW.key = [null, null]; GLW.gl = g; GLW.canvas = c;
+    diag('Morph: bending pictures on the graphics chip');
+    return g;
+  } catch (e) { GLW.failed = true; diag('Morph: graphics chip not available for bending (' + (e && e.message || e) + '); using the slower way'); return null; }
+}
+function glMorph(A, B, srcA, srcB, mixv, W, H) {
+  // returns the bent and dissolved picture as ImageData, or null if the graphics chip can't do it
+  const g = glWarpInit(); if (!g) return null;
+  try {
+    const c = GLW.canvas; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    g.viewport(0, 0, W, H);
+    [A, B].forEach((img, k) => {
+      g.activeTexture(g.TEXTURE0 + k); g.bindTexture(g.TEXTURE_2D, GLW.tex[k]);
+      const key = img._gen ? img._gen + ':' + img.width + 'x' + img.height : null;
+      if (!key || GLW.key[k] !== key || GLW.keyImg && GLW.keyImg[k] !== img) {
+        g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, img);
+        GLW.key[k] = key; (GLW.keyImg = GLW.keyImg || [])[k] = img;
+      }
+    });
+    const v = MORPH_GRID.v, d = new Float32Array(v.length * 6);
+    v.forEach((q, i) => { d.set([q[0], q[1], srcA[i][0], srcA[i][1], srcB[i][0], srcB[i][1]], i * 6); });
+    g.bindBuffer(g.ARRAY_BUFFER, GLW.vbuf); g.bufferData(g.ARRAY_BUFFER, d, g.DYNAMIC_DRAW);
+    g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, GLW.ibuf);
+    g.uniform1f(GLW.loc.mixv, mixv);
+    g.clearColor(0, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT);
+    g.drawElements(g.TRIANGLES, GLW.n, g.UNSIGNED_SHORT, 0);
+    if (!GLW.px || GLW.px.length !== W * H * 4) GLW.px = new Uint8ClampedArray(W * H * 4);
+    g.readPixels(0, 0, W, H, g.RGBA, g.UNSIGNED_BYTE, GLW.px);   // row 0 is the top of the picture (see the vertex program)
+    if (g.getError() !== g.NO_ERROR) throw new Error('WebGL error');
+    return new ImageData(GLW.px, W, H);
+  } catch (e) { GLW.failed = true; GLW.gl = null; diag('Morph: bending on the graphics chip failed (' + (e && e.message || e) + '); using the slower way'); return null; }
+}
 function morphDraw(ctx, A, B, p, points, W, H, lag = 0) {
   // lag: how far behind the near layer the background moves and dissolves (0 to 100)
   const L = clamp(+lag || 0, 0, 100) / 100 * 0.6;
@@ -5689,11 +5772,17 @@ function morphDraw(ctx, A, B, p, points, W, H, lag = 0) {
   const srcA = MORPH_GRID.v.map(g => edgeFix(g, toA(g[0], g[1]))), srcB = MORPH_GRID.v.map(g => edgeFix(g, toB(g[0], g[1])));
   const ring = keep.map((q, i) => q.layer === 'fg' && !q.center ? nE + i : -1).filter(i => i >= 0);
   const m = { layer, ring };
-  const ta = c2d('mA', W, H), tb = c2d('mB', W, H);
-  warpMesh(ta, A, srcA, MORPH_GRID.v, MORPH_GRID.t, W, H); warpMesh(tb, B, srcB, MORPH_GRID.v, MORPH_GRID.t, W, H);
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(ta, 0, 0);
   const fgIdx = m.layer.map((l, i) => l === 'fg' ? i : -1).filter(i => i >= 0);
-  if (L === 0 || pf === pb || !fgIdx.length) { ctx.globalAlpha = pb; ctx.drawImage(tb, 0, 0); ctx.restore(); return; }
+  const simple = L === 0 || pf === pb || !fgIdx.length;
+  if (simple) {   // the usual case: bend both and dissolve, all in one go on the graphics chip
+    const im = glMorph(A, B, srcA, srcB, pb, W, H);
+    if (im) { ctx.putImageData(im, 0, 0); ctx.canvas._px = { data: im.data, W, H }; return; }
+  }
+  const ta = c2d('mA', W, H), tb = c2d('mB', W, H);
+  const ia = glMorph(A, B, srcA, srcB, 0, W, H); if (ia) ta.getContext('2d').putImageData(ia, 0, 0); else warpMesh(ta, A, srcA, MORPH_GRID.v, MORPH_GRID.t, W, H);
+  const ib = glMorph(A, B, srcA, srcB, 1, W, H); if (ib) tb.getContext('2d').putImageData(ib, 0, 0); else warpMesh(tb, B, srcB, MORPH_GRID.v, MORPH_GRID.t, W, H);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(ta, 0, 0);
+  if (simple) { ctx.globalAlpha = pb; ctx.drawImage(tb, 0, 0); ctx.restore(); return; }
   // a soft-edged shape covering the near layer, in its current position
   const wc = c2d('mW', W, H), wx = wc.getContext('2d');
   wx.setTransform(1, 0, 0, 1, 0, 0); wx.globalCompositeOperation = 'source-over'; wx.globalAlpha = 1; wx.clearRect(0, 0, W, H); wx.fillStyle = '#000';
@@ -5847,39 +5936,128 @@ function horizonLine(dg, th, blob) {
     return null;
   });
 }
-function compassPoints(outline, K, w, h) {
-  // the outermost point of the shape in each of K directions, clockwise from the top, the way you
-  // would place points by hand around a shape in Morph Lab: 1 at the top, then round to the right
-  const pts = [];
-  for (let k = 0; k < K; k++) {
-    const a = -Math.PI / 2 + k * 2 * Math.PI / K, dx = Math.cos(a) * w / h, dy = Math.sin(a);
-    let best = null, bv = -Infinity;
-    for (const q of outline) { const v = q[0] / w * dx + q[1] / h * dy; if (v > bv) { bv = v; best = q; } }
-    pts.push(best);
+function depthEdges(dg) {
+  // how sharply the depth changes at each spot (a lightly smoothed Sobel filter)
+  const { g, w, h } = dg, s = new Float32Array(w * h), G = new Float32Array(w * h);
+  const at = (a, x, y) => a[clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let t = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) t += at(g, x + i, y + j) * (i || j ? (i && j ? 1 : 2) : 4);
+    s[y * w + x] = t / 16;
   }
-  return pts;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = at(s, x + 1, y - 1) + 2 * at(s, x + 1, y) + at(s, x + 1, y + 1) - at(s, x - 1, y - 1) - 2 * at(s, x - 1, y) - at(s, x - 1, y + 1);
+    const gy = at(s, x - 1, y + 1) + 2 * at(s, x, y + 1) + at(s, x + 1, y + 1) - at(s, x - 1, y - 1) - 2 * at(s, x, y - 1) - at(s, x + 1, y - 1);
+    G[y * w + x] = Math.hypot(gx, gy);
+  }
+  return G;
+}
+function objectBlob(dg, th) {
+  // The object is the near shape whose outline runs along the sharpest steps in the depth map.
+  // Several depth levels are tried; for each, the biggest near shape is found and its outline is
+  // scored by how steep the depth is along it. Ground that slopes gently towards the camera, and
+  // parts of the frame's edge, don't count, so the outline that best fits the object's real edge wins.
+  const { g, w, h } = dg, G = depthEdges(dg), sorted = Array.from(g).sort((a, b) => a - b);
+  const q = f => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
+  let best = null;
+  for (let k = 0; k <= 24; k++) {
+    const t = q(0.25 + k * 0.03);
+    const b = largestBlob(g, w, h, i => g[i] > t);
+    if (!b) continue;
+    const fa = b.area / (w * h); if (fa < 0.02 || fa > 0.8) continue;
+    let edge = 0, n = 0, onFrame = 0, frameLen = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x; if (!b.inside(i)) continue;
+      const border = x === 0 || y === 0 || x === w - 1 || y === h - 1;
+      if (border) { onFrame++; continue; }
+      if (!b.inside(i - 1) || !b.inside(i + 1) || !b.inside(i - w) || !b.inside(i + w)) { edge += G[i]; n++; }
+    }
+    frameLen = 2 * (w + h);
+    if (n < 12) continue;
+    const frac = onFrame / frameLen;
+    if (frac > 0.45) continue;                      // mostly the frame's edge: that's the ground or a wall
+    const score = edge / n * (1 - frac);
+    if (!best || score > best.score) best = { ...b, score, t };
+  }
+  return best;
+}
+function closeBlob(b, w, h, r = 1) {
+  // smooths the shape a little and fills its holes, so its outline follows the outside edge
+  let m = new Uint8Array(w * h); for (let i = 0; i < m.length; i++) m[i] = b.inside(i) ? 1 : 0;
+  const pass = (src, grow) => {
+    const o = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let v = grow ? 0 : 1;
+      for (let j = -r; j <= r && (grow ? !v : v); j++) for (let i = -r; i <= r; i++) {
+        const xx = x + i, yy = y + j;
+        const s = xx < 0 || yy < 0 || xx >= w || yy >= h ? (grow ? 0 : 1) : src[yy * w + xx];
+        if (grow && s) { v = 1; break; } if (!grow && !s) { v = 0; break; }
+      }
+      o[y * w + x] = v;
+    }
+    return o;
+  };
+  m = pass(pass(m, true), false);
+  // fill holes: anything outside that can't reach the frame's edge is a hole
+  const out = new Uint8Array(w * h), st = [];
+  for (let x = 0; x < w; x++) { st.push(x, (h - 1) * w + x); } for (let y = 0; y < h; y++) { st.push(y * w, y * w + w - 1); }
+  while (st.length) { const i = st.pop(); if (out[i] || m[i]) continue; out[i] = 1; const x = i % w, y = (i / w) | 0;
+    if (x > 0) st.push(i - 1); if (x < w - 1) st.push(i + 1); if (y > 0) st.push(i - w); if (y < h - 1) st.push(i + w); }
+  const keep = largestBlob(m, w, h, i => !out[i]);
+  if (keep) keep.t = b.t;
+  return keep || b;
+}
+function outlinePoints(outline, w, h) {
+  // Morph Lab style: the top, right, bottom and left extremes of the shape (north, east, south and
+  // west), plus, between each two of them, the spot on the outline that sticks out (or in) the
+  // most. Everything runs clockwise from the top. Parts of the outline lying along the frame's edge
+  // are skipped (points there would tear the frame).
+  // Returns { ext: [N, E, S, W], mid: [N–E, E–S, S–W, W–N], len: [length of each gap, 0 to 1] }.
+  const n = outline.length; if (n < 8) return null;
+  let area = 0; for (let i = 0; i < n; i++) { const p = outline[i], q = outline[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+  const o = area < 0 ? outline.slice().reverse() : outline;     // clockwise on screen
+  const ok = o.map(([x, y]) => x > w * 0.025 && y > h * 0.025 && x < w * 0.975 && y < h * 0.975);
+  const ext = f => { let bi = -1, bv = -Infinity; o.forEach((p, i) => { if (ok[i] && f(p) > bv) { bv = f(p); bi = i; } }); return bi; };
+  const E4 = [ext(p => -p[1]), ext(p => p[0]), ext(p => p[1]), ext(p => -p[0])];
+  if (E4[0] < 0) return null;
+  const res = { ext: E4.map(i => o[i]), mid: [], len: [] };
+  for (let k = 0; k < 4; k++) {
+    const a = E4[k], z = E4[(k + 1) % 4], len = (z - a + n) % n;
+    res.len.push(len / n);
+    if (len < 4) { res.mid.push(null); continue; }
+    const A = o[a], Z = o[z], dx = Z[0] - A[0], dy = Z[1] - A[1], L = Math.hypot(dx, dy) || 1;
+    let bi = -1, bv = -1;
+    for (let s = 2; s < len - 1; s++) {
+      const i = (a + s) % n; if (!ok[i]) continue;
+      const P = o[i], d = Math.abs((P[0] - A[0]) * dy - (P[1] - A[1]) * dx) / L;
+      const v = d + 0.15 * L * (1 - Math.abs(s / len - 0.5) * 1.2);   // on a straight stretch, the middle of the gap
+      if (v > bv) { bv = v; bi = i; }
+    }
+    res.mid.push(bi < 0 ? null : o[bi]);
+  }
+  return res;
 }
 function autoMorphPoints(depthA, depthB, opts = {}) {
   const K = opts.points === 6 ? 6 : 8;
   const A = depthGrid(depthA), B = depthGrid(depthB), tA = otsu3(A.g), tB = otsu3(B.g);
-  const pts = [], close = (p, q) => Math.hypot(p.ax - q.ax, p.ay - q.ay) < 0.04 || Math.hypot(p.bx - q.bx, p.by - q.by) < 0.04;
+  const pts = [], close = (p, q) => Math.hypot(p.ax - q.ax, p.ay - q.ay) < 0.03 || Math.hypot(p.bx - q.bx, p.by - q.by) < 0.03;
   const add = p => { if (!pts.some(q => close(p, q))) pts.push(p); };
-  const okA = tA.spread > 0.1, okB = tB.spread > 0.1;
-  const bA = okA ? nearBlob(A, tA) : null, bB = okB ? nearBlob(B, tB) : null;
+  const okA = tA.spread > 0.08, okB = tB.spread > 0.08;
+  const find = (dg, th) => { const b = objectBlob(dg, th) || nearBlob(dg, th); return b ? closeBlob(b, dg.w, dg.h) : null; };
+  const bA = okA ? find(A, tA) : null, bB = okB ? find(B, tB) : null;
   if (bA && bB) {
-    const oA = resampleOutline(traceOutline(bA, A.w, A.h), 120), oB = resampleOutline(traceOutline(bB, B.w, B.h), 120);
-    if (oA.length && oB.length) {
-      const cA = compassPoints(oA, K, A.w, A.h), cB = compassPoints(oB, K, B.w, B.h);
-      const edge = (x, y, w, h) => x < w * 0.025 || y < h * 0.025 || x > w * 0.975 || y > h * 0.975;
-      for (let k = 0; k < K; k++) {
-        const p = cA[k], q = cB[k];
-        if (!p || !q || edge(p[0], p[1], A.w, A.h) || edge(q[0], q[1], B.w, B.h)) continue;   // points on the frame's edge would tear it
+    const oA = resampleOutline(traceOutline(bA, A.w, A.h), 240), oB = resampleOutline(traceOutline(bB, B.w, B.h), 240);
+    const cA = outlinePoints(oA, A.w, A.h), cB = outlinePoints(oB, B.w, B.h);
+    if (cA && cB) {
+      // top goes to top, right to right, and so on; the in-between points go to the same in-between
+      // places. With 6 points, the two gaps that are longest (on both pictures together) get one.
+      let useGap = [0, 1, 2, 3];
+      if (K === 6) useGap = useGap.sort((x, y) => (cB.len[y] + cA.len[y]) - (cB.len[x] + cA.len[x])).slice(0, 2);
+      const slots = [];
+      for (let k = 0; k < 4; k++) { slots.push([cA.ext[k], cB.ext[k]]); if (useGap.includes(k)) slots.push([cA.mid[k], cB.mid[k]]); }
+      for (const [p, q] of slots) if (p && q)
         add({ ax: (p[0] + 0.5) / A.w, ay: (p[1] + 0.5) / A.h, bx: (q[0] + 0.5) / B.w, by: (q[1] + 0.5) / B.h, auto: true, layer: 'fg' });
-      }
     }
-    // a middle point, when the middle is inside both shapes (not under an arch or a curl)
-    const inMid = (bl, dg) => bl.inside(Math.round(bl.cy) * dg.w + Math.round(bl.cx));
-    if (inMid(bA, A) && inMid(bB, B)) add({ ax: (bA.cx + 0.5) / A.w, ay: (bA.cy + 0.5) / A.h, bx: (bB.cx + 0.5) / B.w, by: (bB.cy + 0.5) / B.h, auto: true, layer: 'fg', center: true });
+    diag(`Morph object: depth level ${bA.t != null ? bA.t.toFixed(2) : 'row'} / ${bB.t != null ? bB.t.toFixed(2) : 'row'}, ${pts.length} points`);
   }
   if (opts.horizon && okA && okB) {
     const hA = horizonLine(A, tA, bA), hB = horizonLine(B, tB, bB);
@@ -5890,7 +6068,7 @@ function autoMorphPoints(depthA, depthB, opts = {}) {
 function morphSig(a, b) {
   const one = e => e.kind === 'card' ? 'card' + e.card.id
     : [e.item ? e.item.id : 'open', ...['preset', 'kfCustom', 'duration', 'intensity', 'subject', 'frameZoom', 'frameX', 'frameY', 'cropAll'].map(k => e.item ? e.item[k] : S[k])].join(',');
-  return ['v3', one(a), one(b), S.aspect, S.framing].join('|');
+  return ['v5', one(a), one(b), S.aspect, S.framing].join('|');
 }
 async function drawDepthEntry(e, tl, target, ropts) {
   const c = target.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
@@ -6109,12 +6287,16 @@ async function ensureEntryLoaded(e) {
 async function drawEntry(e, tl, target, frameNo, ropts) {
   const W = target.width, H = target.height, c = target.getContext('2d');
   c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  target._px = null;
   if (e.kind === 'card') { drawCard(c, W, H, e.card, tl); return; }
   await ensureEntryLoaded(e);
   slotActivate(e.slot);
+  const t0 = performance.now(), g0 = pxGen;
   await renderFrame(clamp(tl, 0, e.dur), { ...ropts, seed: frameNo, view: 0, wait: true, readback: true });
   c.drawImage(frameSource(), 0, 0, W, H);
-  drawTextOverlay(c, W, H, e.text, tl, e.dur);
+  PERF.render += performance.now() - t0;
+  const drew = drawTextOverlay(c, W, H, e.text, tl, e.dur);
+  target._px = !drew && pxGen !== g0 && lastPx && lastPx.W === W && lastPx.H === H ? lastPx : null;
 }
 const SCRATCH = ['A', 'B', 'tA', 'tB', 'zA', 'zAb', 'zB', 'zBb', 'mask', 'blurD0', 'blurD1', 'blurU0', 'blurU1', 'mA', 'mB', 'mW', 'mW2', 'mMask'];
 function freeScratch(keepFrozen) {
@@ -6126,6 +6308,7 @@ async function drawSeqFrame(tlObj, T, W, H, oc, f, ropts, morphCache, fades) {
   // draws one moment (T seconds) of a slideshow onto the 2D context oc
   const { E, total } = tlObj;
   const active = E.filter(e => T >= e.start - 1e-7 && T < e.start + e.dur - 1e-7);
+  oc.canvas._px = null;   // set again below only when the frame is exactly the 3D picture
   if (active.length === 1) { freeScratch(false); morphCache.clear(); }
   if (active.length >= 2) {
     const A = active[0], B = active[1], p = clamp((T - B.start) / Math.max(1e-6, A.tr.dur), 0, 1);
@@ -6144,16 +6327,19 @@ async function drawSeqFrame(tlObj, T, W, H, oc, f, ropts, morphCache, fades) {
         await drawEntry(g, g.dur, ma, f, ropts);
         await drawEntry(nx, 0, mb, f, ropts);
         await ensureAutoMorph(g, nx, ropts);
+        ma._gen = mb._gen = ++morphGen;   // lets the graphics chip keep these two pictures for the whole morph
         morphCache.clear(); morphCache.set(g, [ma, mb]);
       }
       const [ma, mb] = morphCache.get(g);
+      const tm = performance.now();
       morphDraw(oc, ma, mb, (T - g.start - g.dur) / g.tr.dur, g.tr.morph, W, H, g.tr.lag);
+      PERF.morph += performance.now() - tm; PERF.nMorph++;
     } else { oc.setTransform(1, 0, 0, 1, 0, 0); oc.fillStyle = '#000'; oc.fillRect(0, 0, W, H); }
   }
   if (fades) {
     const fin = S.ssFadeIn ? clamp(1 - T / 0.8, 0, 1) : 0, fout = S.ssFadeOut ? clamp(1 - (total - T - 1 / 30) / 0.8, 0, 1) : 0;
     const a = Math.max(fin, fout);
-    if (a > 0) { oc.setTransform(1, 0, 0, 1, 0, 0); oc.globalAlpha = a; oc.fillStyle = '#000'; oc.fillRect(0, 0, W, H); oc.globalAlpha = 1; }
+    if (a > 0) { oc.canvas._px = null; oc.setTransform(1, 0, 0, 1, 0, 0); oc.globalAlpha = a; oc.fillStyle = '#000'; oc.fillRect(0, 0, W, H); oc.globalAlpha = 1; }
   }
 }
 async function runSequence(tlObj, { W, H, fps, t0 = 0, t1 = null, ropts, onFrame, fades = false }) {
@@ -6275,7 +6461,8 @@ function makeFrame(cv, W, H, ts, dur) {
   // which tore frames and flashed other pictures into the video. There, every frame is handed over
   // as its own copy of the pixels instead.
   if (IS_WEBKIT) {
-    const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+    const px = cv._px, d = px && px.W === W && px.H === H ? px.data : cv.getContext('2d').getImageData(0, 0, W, H).data;
+    if (px) PERF.direct++;
     return new VideoFrame(d, { format: 'RGBA', codedWidth: W, codedHeight: H, timestamp: ts, duration: dur });
   }
   try { return new VideoFrame(cv, { timestamp: ts, duration: dur }); }
@@ -6291,6 +6478,7 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
   const best = S.rquality === 'best';
   const ropts = extra.ropts || { steps: best ? 160 : 90, samples: best ? 200 : 110, cpuSteps: best ? 64 : 40 };
   const t0 = performance.now(); let lastUi = 0, nDone = 0;
+  Object.keys(PERF).forEach(k => PERF[k] = 0);
   const r = await runSequence(tlObj, {
     W, H, fps, ropts, t0: extra.t0 || 0, t1: extra.t1 == null ? null : extra.t1, fades: !!extra.fades,
     onFrame: async (out, f, N) => {
@@ -6308,11 +6496,25 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
         }
         return;
       }
+      const fs0 = performance.now();
       const vf = makeFrame(out, W, H, Math.round(sess.frame * 1e6 / fps), Math.round(1e6 / fps));
       sess.encoder.encode(vf, { keyFrame: sess.frame % (fps * 2) === 0 }); vf.close(); sess.frame++;
       sess.maxQueue = Math.max(sess.maxQueue, sess.encoder.encodeQueueSize);
-      const ws = performance.now();
-      while (sess.encoder.encodeQueueSize > 16 && performance.now() - ws < 4000) { if (busy.cancelled) throw new Error('cancelled'); if (sess.err) throw sess.err; await sleep(5); }
+      const ws = performance.now(); PERF.frame += ws - fs0;
+      let lastQ = sess.encoder.encodeQueueSize, lastMove = ws;
+      while (sess.encoder.encodeQueueSize > 16 && performance.now() - ws < 4000) {
+        if (busy.cancelled) throw new Error('cancelled'); if (sess.err) throw sess.err;
+        const q = sess.encoder.encodeQueueSize, now2 = performance.now();
+        if (q !== lastQ) { lastQ = q; lastMove = now2; }
+        if (now2 - lastMove > 80) {
+          // the encoder is holding on to frames (Safari does in "quality" mode): ask it to finish them
+          sess.flushes = (sess.flushes || 0) + 1;
+          let tm; await Promise.race([sess.encoder.flush(), new Promise((_, rej) => { tm = setTimeout(() => rej(new Error('The browser\'s video encoder stopped responding. Try 1080p, or Chrome or Edge.')), 30000); })]).finally(() => clearTimeout(tm));
+          break;
+        }
+        await sleep(5);
+      }
+      PERF.wait += performance.now() - ws;
       if (sess.err) throw sess.err;
       const now = performance.now();
       if (now - lastUi > 120 || f === N - 1) {
@@ -6324,7 +6526,9 @@ async function encodeSequence(sess, tlObj, label, onFrac, extra = {}) {
       }
     }
   });
-  if (!extra.ropts) { speedLearn(W, H, nDone, (performance.now() - t0) / 1000); updateSizeInfo(); renderBatchSoon(); }
+  const el = performance.now() - t0, per = v => (v / Math.max(1, nDone)).toFixed(0);
+  diag(`Export timing, ${W}x${H}, ${nDone} frames in ${(el / 1000).toFixed(0)} s (${per(el)} ms a frame): 3D drawing ${per(PERF.render)} ms, morph ${PERF.nMorph ? (PERF.morph / PERF.nMorph).toFixed(0) + ' ms on ' + PERF.nMorph + ' frames (' + (GLW.gl ? 'graphics chip' : 'main processor') + ')' : 'none'}, handing to the encoder ${per(PERF.frame)} ms${IS_WEBKIT ? ` (${PERF.direct} frames handed over directly)` : ''}, waiting for the encoder ${per(PERF.wait)} ms, everything else ${per(el - PERF.render - PERF.morph - PERF.frame - PERF.wait)} ms`);
+  if (!extra.ropts) { speedLearn(W, H, nDone, el / 1000); updateSizeInfo(); renderBatchSoon(); }
   return r;
 }
 function iosSizeCheck(W, H) {
@@ -6928,6 +7132,7 @@ async function openMorphEditor(it, redo) {
   // keep small copies for the transition panel
   const tw = 360, th = Math.round(tw * h / w), small = src => { const c = document.createElement('canvas'); c.width = tw; c.height = th; c.getContext('2d').drawImage(src, 0, 0, tw, th); return c.toDataURL('image/jpeg', 0.82); };
   morphThumbs.set(it, { a: small(ca), b: small(cb), w: tw, h: th });
+  ca._gen = cb._gen = ++morphGen;
   const pv = $('#mPrev'); pv.width = w; pv.height = h;
   $$('#morphEd .mwrap svg').forEach(sv => sv.setAttribute('viewBox', `0 0 ${w} ${h}`));
   $('#morphEd').style.setProperty('--asp', (w / h).toFixed(4));

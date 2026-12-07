@@ -1,5 +1,33 @@
 # Version history
 
+## 2.3.2 — December 2026
+- **No more lost frames in Safari.** Safari's video encoder was in its "keep up at all costs" mode,
+  which throws frames away when busy (5 went missing in a 16-slide 4K slideshow, making small skips).
+  It now uses the same "don't skip anything" mode as Chrome and Edge, and if Safari holds on to
+  frames, DeepParallax asks it to finish them. The report says if any frames were thrown away.
+- **Faster exports in Safari.** Frames with nothing drawn over them (no words, fade or transition),
+  which is most of them, now go to the video encoder straight from the pixels the 3D drawing
+  produced, instead of being copied out of a canvas again. Frames with words or fades still take the
+  safe route, so the flashing fixed in 1.9.3 doesn't come back. Also used by the Mac app.
+
+## 2.3.1 — December 2026
+- **Much faster morphs, especially in Safari.** The bending and dissolving of a morph is now done on
+  the graphics chip, instead of drawing hundreds of small triangles on the main processor (which is
+  how Safari draws ordinary pictures in DeepParallax). Morph-heavy slideshows in Safari were taking
+  many times longer than in Edge.
+- The export report (Browser check → Copy a report) now says where an export's time went: 3D
+  drawing, morphs, handing frames to the video encoder, and waiting for it.
+
+## 2.3.0 — December 2026
+- **Automatic morph points follow the object's edge much more closely.** The object is now found by
+  trying several depth levels and keeping the outline that runs along the sharpest steps in the
+  depth map, so the whole object is outlined, not just its nearest part.
+- **North, east, south, west first.** The top, right, bottom and left extremes of the object are
+  placed first, then one point in each gap between them, on the spot that sticks out (or curves
+  in) the most. Top always pairs with top, right with right, and so on.
+- No more automatic point in the middle of the object: every automatic point is on the outline and
+  on the dashed line in the point editor.
+
 ## 2.2.2 — December 2026
 - **Export time estimate.** The export area and the Slides tab now show the video's length and about
   how long it will take to make. The first estimate is a rough guess; after each export the real

@@ -310,17 +310,22 @@ other while one picture dissolves into the other.
 
 *Automatic points.* With **Place points automatically** ticked (the default), DeepParallax places
 the points for you, the way you would by hand in Morph Lab:
-- It uses the depth view of both pictures to find the **object**: the nearest shape that stands out
-  from what is around it, such as a face, a person, a tree, a rock or a creature. (The ground is
-  usually left out, because it slopes gently towards the camera and is no nearer than the rest of
-  its row.)
-- It puts **8 points** (or 6, if you choose) around the outside of that object, one at its
-  outermost spot in each direction: **1** at the top, **2** top-right, **3** right, **4**
-  bottom-right and so on clockwise. It does the same on the second picture, so **1 goes to 1, 2
-  to 2, 3 to 3**: top to top, right to right. If the middle of the object is inside both shapes,
-  one more point goes there. Points that would sit on the edge of the frame are left out, because
-  they would tear it.
-- **Points around the object** chooses 8 (closer fit) or 6 (fewer, gentler).
+- It uses the depth map of both pictures to find the **object**: the nearest shape that stands out
+  from what is around it, such as a face, a person, a tree, a rock or a creature. It tries several
+  depth levels and keeps the outline that runs along the **sharpest steps in the depth map**, which
+  is usually the object's real edge. (The ground is left out: it slopes gently towards the camera,
+  so it has no sharp step, and it runs along the edge of the frame.)
+- It then places points on that outline the way you would in Morph Lab. First the four extremes:
+  **1** at the top (north), then the far right (east), the bottom (south) and the far left (west).
+  Then, in each gap between two of these, one point on the spot of the outline that sticks out (or
+  curves in) the most. With 8 points, the numbers run clockwise: **1** top, **2** between top and
+  right, **3** right, **4** between right and bottom, **5** bottom, **6**, **7** left and **8**.
+  The second picture gets the same, so top goes to top, right to right, and so on.
+- Every automatic point sits on the outline, so all of them are joined by the dashed line in the
+  point editor. (Pairs you add yourself are not on the line.) Parts of the outline lying along the
+  edge of the frame get no points, because points there would tear it.
+- **Points around the object** chooses 8 (closer fit) or 6 (fewer, gentler). With 6, the four
+  extremes are kept and the in-between points go into the two longest gaps.
 - **Also match the horizon** (off at first) adds up to six points along the line where the
   middle distance meets the sky, so hills and skylines glide into each other too.
 
@@ -614,7 +619,10 @@ In backup mode (see below) it's much slower.
 **Is Chrome faster than Safari?** On a Mac, usually yes, especially at 4K. To avoid the flashes
 and torn frames Safari used to produce, DeepParallax makes Safari copy every frame through the
 computer's ordinary memory, which takes extra time. Chrome and Edge can pass frames straight from
-the graphics chip to the video encoder. The finished video looks the same in any of them. When you
+the graphics chip to the video encoder. The finished video looks the same in any of them. Since version 2.3.2 most frames also skip one of Safari's copies, which narrows the gap. Morphs used to be by far the slowest part in Safari;
+since version 2.3.1 they are drawn on the graphics chip there too. If Safari is still much slower
+for you, make a short export, then use **Copy a report** (see *Browser check and reports*): the
+report lists how long each part of every frame took. When you
 use Safari on a Mac, a tip about this appears in the export area. (The DeepParallax Mac app uses
 Apple's own encoder, so this doesn't apply to it in the same way.)
 
